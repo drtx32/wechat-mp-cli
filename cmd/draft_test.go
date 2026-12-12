@@ -31,22 +31,7 @@ Body text.
 `), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	draftCreate = struct {
-		account            string
-		title              string
-		author             string
-		digest             string
-		content            string
-		contentFile        string
-		markdownFile       string
-		htmlFile           string
-		coverMediaID       string
-		coverFile          string
-		sourceURL          string
-		needOpenComment    int
-		onlyFansCanComment int
-		uploadImages       bool
-	}{markdownFile: mdPath, needOpenComment: -1, onlyFansCanComment: -1, uploadImages: true}
+	draftCreate = draftInputOptions{markdownFile: mdPath, needOpenComment: -1, onlyFansCanComment: -1, uploadImages: true}
 
 	resolved, err := resolveDraft(draftCreate)
 	if err != nil {
@@ -66,5 +51,38 @@ Body text.
 	}
 	if resolved.NeedOpenComment == nil || *resolved.NeedOpenComment != 1 {
 		t.Fatalf("NeedOpenComment = %#v", resolved.NeedOpenComment)
+	}
+}
+
+func TestValidateCoverCrop(t *testing.T) {
+	for _, value := range []string{"", "0_0_0.701493_1", "0.701493_0_1_1", "0.0_0_1.000000_1"} {
+		if got, err := validateCoverCrop("--pic-crop-235-1", value); err != nil || got != value {
+			t.Errorf("validateCoverCrop(%q) = %q, %v", value, got, err)
+		}
+	}
+	for _, value := range []string{"0_0_1", "0,0,1,1", "-0.1_0_1_1", "0_0_1.000001_1", "0_0_0.1234567_1", "0_1_1_0", "0_0_0_1", "NaN_0_1_1"} {
+		if _, err := validateCoverCrop("--pic-crop-1-1", value); err == nil {
+			t.Errorf("validateCoverCrop(%q) should fail", value)
+		}
+	}
+}
+
+func TestDraftCoverCropFieldsOptionalAndIndependent(t *testing.T) {
+	for _, tc := range []struct{ horizontal, square string }{
+		{}, {horizontal: "0_0_0.701493_1"}, {square: "0.701493_0_1_1"},
+		{"0_0_0.701493_1", "0.701493_0_1_1"},
+	} {
+		r, err := resolveDraft(draftInputOptions{content: "<p>test</p>", picCrop2351: tc.horizontal, picCrop11: tc.square})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := map[string]any{}
+		r.addCoverCropFields(fields)
+		for key, want := range map[string]string{"pic_crop_235_1": tc.horizontal, "pic_crop_1_1": tc.square} {
+			got, ok := fields[key]
+			if ok != (want != "") || (ok && got != want) {
+				t.Errorf("%s = %v, %v, want %q", key, got, ok, want)
+			}
+		}
 	}
 }
