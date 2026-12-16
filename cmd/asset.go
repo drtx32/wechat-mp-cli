@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -307,6 +310,9 @@ func printOrSaveMedia(accountAlias, mediaID, outputPath string, overwrite bool, 
 		return printData(res.JSON)
 	}
 	if outputPath == "" {
+		if jsonMode {
+			return printMCPImage(accountAlias, mediaID, res)
+		}
 		return fail(ExitBadArgs, output.ErrValidation, "response is binary; pass --output to save it", false)
 	}
 	cleanPath := filepath.Clean(outputPath)
@@ -331,4 +337,39 @@ func printOrSaveMedia(accountAlias, mediaID, outputPath string, overwrite bool, 
 		"content_type": res.ContentType,
 		"filename":     res.FileName,
 	})
+}
+
+// printMCPImage emits the native envelope understood by cli2mcp-gateway.
+// MCP image data is base64 encoded; keep descriptive metadata in structuredContent.
+func printMCPImage(accountAlias, mediaID string, res *mpapi.MediaDownloadResponse) error {
+	mimeType := res.ContentType
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	envelope := map[string]any{
+		"isMcpEnvelope": true,
+		"result": map[string]any{
+			"content": []any{map[string]any{
+				"type":     "image",
+				"mimeType": mimeType,
+				"data":     base64.StdEncoding.EncodeToString(res.Content),
+			}},
+			"structuredContent": map[string]any{
+				"account":      accountAlias,
+				"media_id":     mediaID,
+				"bytes":        len(res.Content),
+				"content_type": mimeType,
+				"filename":     res.FileName,
+			},
+		},
+	}
+	if output.Compact {
+		return json.NewEncoder(os.Stdout).Encode(envelope)
+	}
+	encoded, err := json.MarshalIndent(envelope, "", "  ")
+	if err != nil {
+		return handleError(err)
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(encoded))
+	return err
 }
