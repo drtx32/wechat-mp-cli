@@ -112,6 +112,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order decided whether the account that still needed it lost it. The stored
   secret is now dropped only when no alias of that app_id holds a credential
   any more: on save, on sign-out and on purge.
+- **A live holder of the state lock no longer loses it to a competing
+  writer.** The lock marker used to be reclaimed on age alone, so a
+  configuration update that took longer than five seconds — `config.Update`
+  holds the lock across keyring reads and writes, and the macOS keychain can
+  wait for a human authorization for minutes — had its lock taken away. Two
+  writers then saved configurations derived from different snapshots and an
+  account was silently lost. The owner now heartbeats its marker while it
+  works, so the timestamp says "is the owner still there?" instead of "when
+  did it start?". A waiter that gives up leaves the marker's owner alone, a
+  crashed owner is recovered once its marker goes stale, and an owner never
+  removes a lock that was taken over by somebody else.
 
 ## [1.0.12] - 2026-08-26
 
