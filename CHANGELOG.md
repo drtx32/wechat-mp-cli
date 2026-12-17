@@ -30,7 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   IP is allowlisted, with the observed address, the console URL, the
   remediation, and the effective (redacted) proxy. The optional
   `--public-ip` lookup is reported separately from the WeChat-observed
-  address.
+  address. The verdict is graded by the evidence behind it and
+  `whitelist_probe` names that evidence: `blocked` (WeChat returned 40164),
+  `not_blocked` (a request that carried the AppID was not rejected by the
+  allowlist), `allowed` (a credentialed request succeeded) or `unknown` (no
+  conclusive evidence). `--app-id` judges one AppID's allowlist without a
+  secret, for the case where no account is configured yet.
 - **Per-account API proxy.** An account can carry its own proxy
   (`setup account add --proxy`, `auth login --proxy`), so two accounts can use
   different egress paths — and therefore different allowlisted source IPs —
@@ -51,6 +56,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer drop an account.
 - A timeout now reports `E_TIMEOUT` (exit 8) instead of a generic network
   error.
+
+### Fixed
+
+- **A proxy password can no longer leak into the account roster.**
+  `PublicAccounts` printed the per-account and effective proxy verbatim, so a
+  proxy URL of the form `http://user:password@host` reached stdout — in
+  `auth list`, `auth status`, `setup account list`, `context` and the
+  `setup account add` dry-run preview. Every proxy URL is now redacted at the
+  source (`config.RedactProxy`), including the ones a URL parser rejects.
+- **The staged access token is no longer written in clear text.**
+  `pending-login.json` held the verification token in a plaintext
+  `access_token` field. It is now encrypted with the same machine-bound key
+  as the staged AppSecret (`access_token_enc`), so the file no longer carries
+  a usable bearer credential.
+- **Confirming a sign-in no longer extends the token's lifetime.** The token
+  cached at the `--confirm` step got a fresh `now + expires_in` deadline, so a
+  slow confirmation handed out a token that outlived what WeChat granted. The
+  absolute deadline is now fixed when the token is minted and carried in the
+  staged record; a token that expired before the confirmation is not cached
+  at all.
+- **`doctor --network` no longer claims the allowlist passed from a
+  credential-free probe.** A request without an AppID makes WeChat evaluate
+  no allowlist at all, so its answer proved nothing about the account. Such a
+  probe now reports `whitelist_state: "unknown"` and a `warn` check; only a
+  40164 (`blocked`) or a credentialed request (`allowed` / `not_blocked`) is
+  conclusive.
 
 ## [1.0.12] - 2026-08-26
 

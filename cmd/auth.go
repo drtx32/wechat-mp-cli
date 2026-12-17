@@ -282,7 +282,7 @@ func accountAuthState(cfg *config.Config, account config.Account) map[string]any
 			"secret_preview": config.PreviewSecret(account.AppSecret),
 		},
 		"api_base":          cfg.APIBase,
-		"api_proxy":         redactProxy(effective),
+		"api_proxy":         config.RedactProxy(effective),
 		"api_proxy_enabled": effective != "",
 	}
 	token := map[string]any{"cached": false, "valid": false}
@@ -398,6 +398,11 @@ func authLoginDryRun(cmd *cobra.Command) error {
 		AccessToken: verified.AccessToken,
 		ExpiresIn:   verified.ExpiresIn,
 	}
+	// The token's lifetime is measured from the moment it was minted, not
+	// from the moment the operator confirms the sign-in.
+	if verified.AccessToken != "" && verified.ExpiresIn > 0 {
+		pending.TokenExpiresAt = time.Now().Add(time.Duration(verified.ExpiresIn) * time.Second)
+	}
 	if err := config.SavePendingLogin(pending); err != nil {
 		return fail(ExitError, output.ErrIO, err.Error(), false)
 	}
@@ -415,7 +420,7 @@ func authLoginDryRun(cmd *cobra.Command) error {
 		"verified":         true,
 		"make_default":     authLogin.makeDefault,
 		"api_base":         cfg.APIBase,
-		"api_proxy":        redactProxy(effectiveProxy),
+		"api_proxy":        config.RedactProxy(effectiveProxy),
 		"expires_in":       verified.ExpiresIn,
 		"existing_account": existingAccountFlag(cfg, alias),
 	}
@@ -507,12 +512,7 @@ func authLoginConfirm() error {
 	}
 	// The verification already minted a token; cache it so the next command
 	// does not mint another one.
-	if pending.AccessToken != "" && pending.ExpiresIn > 0 {
-		expiresAt := time.Now().Add(time.Duration(pending.ExpiresIn) * time.Second)
-		if err := config.SaveCachedToken(pending.AppID, pending.AccessToken, expiresAt); err != nil {
-			output.Error("warning: token cache not persisted: %v", err)
-		}
-	}
+	persistVerifiedToken(pending)
 	if err := config.DeletePendingLogin(); err != nil {
 		output.Error("warning: pending sign-in not cleared: %v", err)
 	}
@@ -527,7 +527,7 @@ func authLoginConfirm() error {
 		"previous_default": previousDefault,
 		"made_default":     saved.DefaultAccount == pending.Alias && previousDefault != pending.Alias,
 		"api_base":         saved.APIBase,
-		"api_proxy":        redactProxy(config.ProxyFor(saved, config.Account{Alias: pending.Alias, Proxy: savedProxyFor(saved, pending)})),
+		"api_proxy":        config.RedactProxy(config.ProxyFor(saved, config.Account{Alias: pending.Alias, Proxy: savedProxyFor(saved, pending)})),
 		"accounts":         config.PublicAccounts(saved),
 	})
 }
@@ -538,6 +538,26 @@ func savedProxyFor(cfg *config.Config, pending *config.PendingLogin) string {
 		return account.Proxy
 	}
 	return pending.Proxy
+}
+
+// persistVerifiedToken caches the token minted during the verification so the
+// next command does not mint another one.
+//
+// The cached expiry is the ABSOLUTE deadline WeChat granted when the token
+// was minted. Waiting between --dry-run and --confirm must never extend the
+// token's life, so the lifetime is never recomputed from the confirmation
+// time; a token that expired in the meantime is not cached at all.
+func persistVerifiedToken(pending *config.PendingLogin) {
+	if pending == nil || pending.AccessToken == "" || pending.TokenExpiresAt.IsZero() {
+		return
+	}
+	if !pending.TokenExpiresAt.After(time.Now()) {
+		output.Error("note: the verified token expired before the sign-in was confirmed; the next command will request a fresh one")
+		return
+	}
+	if err := config.SaveCachedToken(pending.AppID, pending.AccessToken, pending.TokenExpiresAt); err != nil {
+		output.Error("warning: token cache not persisted: %v", err)
+	}
 }
 
 // pendingConfirmPayload binds the confirm token to the staged sign-in. The

@@ -22,9 +22,24 @@ import (
 // sees allowlisted? The second question is answered ONLY from what WeChat
 // returns — the CLI never substitutes a generic "what is my IP" lookup for
 // the address WeChat observed, because only the latter can be allowlisted.
+//
+// The allowlist verdict is graded by the evidence behind it:
+//
+//	blocked     - conclusive. WeChat returned 40164 for a request that carried
+//	              the AppID, so the caller IP is not in that AppID's allowlist.
+//	not_blocked - conclusive. A request that carried the AppID was NOT rejected
+//	              by the allowlist; it failed later (usually on the credential).
+//	allowed     - conclusive. A credentialed request succeeded.
+//	unknown     - no verdict. The request carried no AppID, so WeChat
+//	              evaluated no allowlist at all and cannot answer the question.
+//
+// A credential-free probe therefore NEVER yields "allowed": without an AppID
+// there is no allowlist to evaluate, so such a probe only proves that the
+// network path works.
 
 var doctorNetworkFlags = struct {
 	network      bool
+	appID        string
 	publicIP     bool
 	publicIPURL  string
 	networkTimeo time.Duration
@@ -33,16 +48,42 @@ var doctorNetworkFlags = struct {
 	networkTimeo: 10 * time.Second,
 }
 
+// Allowlist states reported in the whitelist_state field.
+const (
+	whitelistStateBlocked    = "blocked"
+	whitelistStateNotBlocked = "not_blocked"
+	whitelistStateAllowed    = "allowed"
+	whitelistStateUnknown    = "unknown"
+)
+
+// Probe modes reported in the whitelist_probe field: they name the evidence
+// the verdict rests on.
+const (
+	// whitelistProbeAnonymous sent neither AppID nor secret.
+	whitelistProbeAnonymous = "anonymous"
+	// whitelistProbeAppID sent the AppID but no secret.
+	whitelistProbeAppID = "appid"
+	// whitelistProbeCredentialed sent the AppID and the secret.
+	whitelistProbeCredentialed = "credentialed"
+)
+
 // networkDiagnostics is the structured result of the network probe.
 type networkDiagnostics struct {
 	APIBase         string `json:"api_base"`
 	APIProxy        string `json:"api_proxy"`
 	APIProxyEnabled bool   `json:"api_proxy_enabled"`
 	Account         string `json:"account,omitempty"`
-	Reachable       bool   `json:"reachable"`
-	WhitelistState  string `json:"whitelist_state"`
-	ErrCode         int    `json:"errcode,omitempty"`
-	ErrMsg          string `json:"errmsg,omitempty"`
+	// AppID is the account whose IP allowlist the probe judged. It is empty
+	// when the probe ran anonymously.
+	AppID string `json:"app_id,omitempty"`
+	// Reachable reports that WeChat answered at all.
+	Reachable bool `json:"reachable"`
+	// WhitelistState is the graded verdict; see the constants above.
+	WhitelistState string `json:"whitelist_state"`
+	// WhitelistProbe names the evidence the verdict rests on.
+	WhitelistProbe string `json:"whitelist_probe"`
+	ErrCode        int    `json:"errcode,omitempty"`
+	ErrMsg         string `json:"errmsg,omitempty"`
 	// ObservedSourceIP is the address WeChat itself reported. It is empty
 	// unless WeChat returned one — never a generic lookup result.
 	ObservedSourceIP string `json:"observed_source_ip,omitempty"`
@@ -58,18 +99,24 @@ type networkDiagnostics struct {
 
 // checkNetwork probes the WeChat API and reports whether the caller IP is
 // allowlisted.
+//
+// The probe runs in two steps. The first one carries no secret: it proves
+// reachability and can name the address to allowlist when WeChat rejects the
+// caller with 40164. The second one is credentialed and is the only evidence
+// that can prove the allowlist PASSED.
 func checkNetwork(cfg *config.Config) (doctorCheck, *networkDiagnostics) {
 	diag := &networkDiagnostics{
 		APIBase:        cfg.APIBase,
 		ConsoleURL:     mpapi.ConsoleURL,
-		WhitelistState: "unknown",
+		WhitelistState: whitelistStateUnknown,
+		WhitelistProbe: whitelistProbeAnonymous,
 	}
-	account, err := config.ResolveAccount(cfg, "")
-	if err == nil {
+	account, accountErr := config.ResolveAccount(cfg, "")
+	if accountErr == nil {
 		diag.Account = account.Alias
-		diag.APIProxy = redactProxy(config.ProxyFor(cfg, account))
+		diag.APIProxy = config.RedactProxy(config.ProxyFor(cfg, account))
 	} else {
-		diag.APIProxy = redactProxy(cfg.APIProxy)
+		diag.APIProxy = config.RedactProxy(cfg.APIProxy)
 	}
 	diag.APIProxyEnabled = diag.APIProxy != ""
 
@@ -84,55 +131,124 @@ func checkNetwork(cfg *config.Config) (doctorCheck, *networkDiagnostics) {
 			Fix:     diag.Remediation,
 		}, diag
 	}
-	probeErr := client.ProbeAllowlist(ctx)
-	check := doctorCheck{}
+
+	// The AppID whose allowlist the question is asked about. A request that
+	// carries an AppID makes WeChat evaluate that account's allowlist; a
+	// request without one cannot prove anything about it.
+	probeAppID := strings.TrimSpace(doctorNetworkFlags.appID)
+	if probeAppID == "" && accountErr == nil {
+		probeAppID = strings.TrimSpace(account.AppID)
+	}
+	diag.AppID = probeAppID
+	if probeAppID != "" {
+		diag.WhitelistProbe = whitelistProbeAppID
+	}
+
+	// Step 1: the AppID probe. It carries no secret, so it cannot mint a
+	// token, but it does make WeChat judge the allowlist.
+	probeErr := client.ProbeAllowlist(ctx, probeAppID)
+	check := doctorCheck{Name: "network"}
 	switch {
 	case probeErr == nil:
+		// WeChat answered a token request that carried no credential. That
+		// is not a business verdict, so it proves nothing about the
+		// allowlist.
 		diag.Reachable = true
-		diag.WhitelistState = "not_blocked"
-		diag.Note = "The WeChat API answered. No 40164 was returned, so the caller IP was not rejected by the allowlist."
-		check = doctorCheck{
-			Name:    "network",
-			Status:  "pass",
-			Message: "the WeChat API is reachable and the caller IP was not rejected",
-		}
+		diag.WhitelistState = whitelistStateUnknown
+		diag.Note = "The WeChat API answered. The probe carried no credential, so the response says nothing about the IP allowlist."
+		check.Status = "warn"
+		check.Message = "the WeChat API is reachable, but the IP allowlist state is unverified"
 	default:
 		var apiErr *mpapi.APIError
-		if errors.As(probeErr, &apiErr) {
-			// WeChat answered with a business error: the network path works.
-			diag.Reachable = true
+		if !errors.As(probeErr, &apiErr) {
+			// The request never reached WeChat: the path itself is broken.
+			diag.WhitelistState = whitelistStateUnknown
+			diag.Remediation = "Check the network path to " + cfg.APIBase + " and the API proxy configuration."
+			check.Status = "fail"
+			check.Message = "the WeChat API could not be reached: " + probeErr.Error()
+			check.Fix = diag.Remediation
+			break
+		}
+		// WeChat answered with a business error: the network path works.
+		diag.Reachable = true
+		diag.ErrCode = apiErr.ErrCode
+		diag.ErrMsg = apiErr.ErrMsg
+		switch {
+		case apiErr.ErrCode == mpapi.ErrCodeIPNotInWhitelist:
+			diag.WhitelistState = whitelistStateBlocked
+			if ip, ok := mpapi.ObservedSourceIP(apiErr); ok {
+				diag.ObservedSourceIP = ip
+			}
+			diag.Remediation = fmt.Sprintf(
+				"Add %s to the Official Account IP allowlist under 我的业务与服务 -> 公众号 -> IP 白名单 at %s, then retry.",
+				observedLabel(diag.ObservedSourceIP), mpapi.ConsoleURL)
+			check.Status = "fail"
+			check.Message = "WeChat rejected the caller IP (40164); the IP is not in the API allowlist"
+			check.Fix = diag.Remediation
+		case probeAppID == "":
+			// The probe was anonymous, so WeChat evaluated no allowlist.
+			diag.WhitelistState = whitelistStateUnknown
+			diag.Note = fmt.Sprintf(
+				"The WeChat API answered with a business error (errcode %d), but the probe carried no AppID, so WeChat evaluated no IP allowlist: the allowlist state is unverified. Run 'wechat-mp-cli auth login --dry-run' for a credentialed check.",
+				apiErr.ErrCode)
+			check.Status = "warn"
+			check.Message = "the WeChat API is reachable, but the IP allowlist state is unverified"
+		default:
+			diag.WhitelistState = whitelistStateNotBlocked
+			diag.Note = fmt.Sprintf(
+				"WeChat answered with a business error (errcode %d) instead of an allowlist rejection, so the caller IP was not rejected by the IP allowlist. This probe sent no secret, so the credential was not validated.",
+				apiErr.ErrCode)
+			check.Status = "warn"
+			check.Message = "the WeChat API is reachable and the caller IP was not rejected, but the credential was not validated"
+		}
+	}
+
+	// Step 2: the credentialed probe. It is the only evidence that can prove
+	// the allowlist PASSED, because only here do the AppID, the secret and
+	// the caller IP meet at WeChat's allowlist check.
+	if diag.WhitelistState != whitelistStateBlocked && accountErr == nil &&
+		account.AppID != "" && account.AppSecret != "" {
+		diag.WhitelistProbe = whitelistProbeCredentialed
+		_, credErr := client.StableToken(ctx, account.AppID, account.AppSecret, false)
+		switch {
+		case credErr == nil:
+			diag.WhitelistState = whitelistStateAllowed
+			diag.Note = "A credentialed request succeeded, so WeChat accepted this AppID, secret and caller IP: the IP is in the API allowlist."
+			check.Status = "pass"
+			check.Message = "the WeChat API is reachable and the caller IP is allowlisted"
+			check.Fix = ""
+		default:
+			var apiErr *mpapi.APIError
+			if !errors.As(credErr, &apiErr) {
+				diag.WhitelistState = whitelistStateUnknown
+				diag.Note = "The credentialed probe failed before WeChat could judge the allowlist: " + credErr.Error()
+				check.Status = "warn"
+				check.Message = "the credentialed allowlist check could not be completed"
+				break
+			}
 			diag.ErrCode = apiErr.ErrCode
 			diag.ErrMsg = apiErr.ErrMsg
 			if apiErr.ErrCode == mpapi.ErrCodeIPNotInWhitelist {
-				diag.WhitelistState = "blocked"
+				diag.WhitelistState = whitelistStateBlocked
 				if ip, ok := mpapi.ObservedSourceIP(apiErr); ok {
 					diag.ObservedSourceIP = ip
 				}
 				diag.Remediation = fmt.Sprintf(
 					"Add %s to the Official Account IP allowlist under 我的业务与服务 -> 公众号 -> IP 白名单 at %s, then retry.",
 					observedLabel(diag.ObservedSourceIP), mpapi.ConsoleURL)
-				check = doctorCheck{
-					Name: "network", Status: "fail",
-					Message: "WeChat rejected the caller IP (40164); the IP is not in the API allowlist",
-					Fix:     diag.Remediation,
-				}
+				check.Status = "fail"
+				check.Message = "WeChat rejected the caller IP (40164); the IP is not in the API allowlist"
+				check.Fix = diag.Remediation
 				break
 			}
-			diag.WhitelistState = "not_blocked"
-			diag.Note = "The WeChat API answered with a business error, not an allowlist rejection, so the caller IP was not blocked."
-			check = doctorCheck{
-				Name:    "network",
-				Status:  "pass",
-				Message: "the WeChat API is reachable and the caller IP was not rejected",
-			}
-		} else {
-			diag.WhitelistState = "unknown"
-			diag.Remediation = "Check the network path to " + cfg.APIBase + " and the API proxy configuration."
-			check = doctorCheck{
-				Name: "network", Status: "fail",
-				Message: "the WeChat API could not be reached: " + probeErr.Error(),
-				Fix:     diag.Remediation,
-			}
+			// WeChat rejected the credential, not the address: the request
+			// passed the allowlist check.
+			diag.WhitelistState = whitelistStateNotBlocked
+			diag.Note = fmt.Sprintf(
+				"The credentialed request reached WeChat's credential check, so the caller IP was not rejected by the IP allowlist, but the credential was refused (errcode %d).",
+				apiErr.ErrCode)
+			check.Status = "warn"
+			check.Message = "the caller IP was not rejected by the API allowlist, but the credential was refused"
 		}
 	}
 
@@ -194,6 +310,7 @@ func lookupPublicIP(ctx context.Context) (string, string, error) {
 // initNetworkFlags registers the doctor network flags.
 func initNetworkFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&doctorNetworkFlags.network, "network", false, "Probe the WeChat API and report whether the caller IP is allowlisted")
+	cmd.Flags().StringVar(&doctorNetworkFlags.appID, "app-id", "", "AppID whose IP allowlist the probe judges (default: the resolved account's AppID)")
 	cmd.Flags().BoolVar(&doctorNetworkFlags.publicIP, "public-ip", false, "Also look up the generic public address (never a substitute for the WeChat-observed address)")
 	cmd.Flags().StringVar(&doctorNetworkFlags.publicIPURL, "public-ip-url", doctorNetworkFlags.publicIPURL, "Endpoint used by the optional public-address lookup")
 	cmd.Flags().DurationVar(&doctorNetworkFlags.networkTimeo, "network-timeout", 10*time.Second, "Timeout for the network probe")

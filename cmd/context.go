@@ -32,7 +32,7 @@ var contextCmd = readCommand(&cobra.Command{
 			"config": map[string]any{
 				"path":            config.FilePath(),
 				"api_base":        cfg.APIBase,
-				"api_proxy":       cfg.APIProxy,
+				"api_proxy":       config.RedactProxy(cfg.APIProxy),
 				"api_proxy_set":   cfg.APIProxy != "",
 				"default_account": cfg.DefaultAccount,
 				"accounts":        config.PublicAccounts(cfg),

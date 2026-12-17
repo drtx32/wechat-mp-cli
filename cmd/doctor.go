@@ -181,5 +181,7 @@ func checkAPIProxy(cfg *config.Config) doctorCheck {
 	if err := validateProxyURL(cfg.APIProxy); err != nil {
 		return doctorCheck{Name: "api_proxy", Status: "fail", Message: err.Error()}
 	}
-	return doctorCheck{Name: "api_proxy", Status: "pass", Message: cfg.APIProxy}
+	// The proxy URL may carry a password, and the check message is printed
+	// to stdout, so it is redacted.
+	return doctorCheck{Name: "api_proxy", Status: "pass", Message: config.RedactProxy(cfg.APIProxy)}
 }

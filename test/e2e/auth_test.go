@@ -545,8 +545,10 @@ func TestDoctorNetworkReportsTheAllowlistState(t *testing.T) {
 	}
 }
 
-// TestDoctorNetworkPassesWhenTheAPIAnswers covers the reachable path.
-func TestDoctorNetworkPassesWhenTheAPIAnswers(t *testing.T) {
+// TestDoctorNetworkReportsNotBlockedWhenTheAPIAnswers covers the reachable
+// path: WeChat answered with a business error instead of an allowlist
+// rejection, so the caller IP was not rejected.
+func TestDoctorNetworkReportsNotBlockedWhenTheAPIAnswers(t *testing.T) {
 	home := t.TempDir()
 	upstream := newUpstream(t, upstreamResponse{body: `{"errcode":41001,"errmsg":"access_token missing"}`})
 	r := runCLIAt(home, upstream.URL, nil, "--format", "json", "doctor", "--network")
@@ -560,6 +562,99 @@ func TestDoctorNetworkPassesWhenTheAPIAnswers(t *testing.T) {
 	}
 	if _, ok := network["observed_source_ip"]; ok {
 		t.Fatal("no source IP may be claimed when WeChat did not return one")
+	}
+}
+
+// TestDoctorNetworkReportsUnknownWithoutCredentials is the regression for the
+// P2 review finding: a credential-free probe cannot prove the allowlist
+// passed, so the state must stay unknown and the check must not pass.
+//
+// The operator would otherwise allowlist nothing and still believe the
+// account is ready to sign in.
+func TestDoctorNetworkReportsUnknownWithoutCredentials(t *testing.T) {
+	home := t.TempDir()
+	upstream := newUpstream(t, upstreamResponse{body: `{"errcode":41001,"errmsg":"access_token missing"}`})
+	// No environment credentials and no configured account: the probe
+	// carries no AppID at all.
+	r := runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "doctor", "--network")
+	data := decodeOK(t, r)
+	network, _ := data["network"].(map[string]any)
+	if network == nil {
+		t.Fatalf("doctor --network returned no network block: %s", r.Stdout)
+	}
+	if network["whitelist_state"] != "unknown" {
+		t.Fatalf("whitelist_state = %v, want unknown", network["whitelist_state"])
+	}
+	if network["whitelist_probe"] != "anonymous" {
+		t.Fatalf("whitelist_probe = %v, want anonymous", network["whitelist_probe"])
+	}
+	checks, _ := data["checks"].([]any)
+	for _, item := range checks {
+		check, _ := item.(map[string]any)
+		if check["check"] == "network" && check["status"] == "pass" {
+			t.Fatalf("the network check passed without evidence: %v", check)
+		}
+	}
+}
+
+// TestDoctorNetworkProvesTheAllowlistWithCredentials asserts the conclusive
+// verdict: a credentialed request that succeeds proves the caller IP is
+// allowlisted.
+func TestDoctorNetworkProvesTheAllowlistWithCredentials(t *testing.T) {
+	home := t.TempDir()
+	upstream := newUpstream(t, upstreamResponse{body: tokenOK})
+	r := runCLIAt(home, upstream.URL, nil, "--format", "json", "doctor", "--network")
+	data := decodeOK(t, r)
+	network, _ := data["network"].(map[string]any)
+	if network["whitelist_state"] != "allowed" {
+		t.Fatalf("whitelist_state = %v, want allowed", network["whitelist_state"])
+	}
+	if network["whitelist_probe"] != "credentialed" {
+		t.Fatalf("whitelist_probe = %v, want credentialed", network["whitelist_probe"])
+	}
+	checks, _ := data["checks"].([]any)
+	for _, item := range checks {
+		check, _ := item.(map[string]any)
+		if check["check"] == "network" && check["status"] != "pass" {
+			t.Fatalf("the network check status = %v, want pass", check["status"])
+		}
+	}
+}
+
+// TestAccountRosterNeverPrintsTheProxyPassword is the regression for the P1
+// review finding: a proxy URL may carry a password, and the roster is
+// printed to stdout.
+func TestAccountRosterNeverPrintsTheProxyPassword(t *testing.T) {
+	home := t.TempDir()
+	upstream := newUpstream(t, upstreamResponse{body: tokenOK})
+	const proxyPassword = "synthetic-proxy-password"
+	proxyURL := "http://user:" + proxyPassword + "@127.0.0.1:9090"
+
+	dry := runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "setup", "account", "add",
+		"--alias", "proxied", "--app-id", "wx-proxied", "--secret", "synthetic-secret",
+		"--proxy", proxyURL, "--dry-run")
+	if strings.Contains(dry.Stdout, proxyPassword) {
+		t.Fatalf("the dry-run preview leaked the proxy password: %s", dry.Stdout)
+	}
+	token := confirmToken(t, dry)
+	added := runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "setup", "account", "add",
+		"--alias", "proxied", "--app-id", "wx-proxied", "--secret", "synthetic-secret",
+		"--proxy", proxyURL, "--confirm", token)
+	decodeOK(t, added)
+	if strings.Contains(added.Stdout, proxyPassword) {
+		t.Fatalf("the account add result leaked the proxy password: %s", added.Stdout)
+	}
+	for _, args := range [][]string{
+		{"auth", "list"},
+		{"auth", "status"},
+		{"setup", "account", "list"},
+		{"setup", "proxy", "status"},
+		{"context"},
+	} {
+		r := runCLIWithoutEnvCredentials(home, upstream.URL, nil, append([]string{"--format", "json"}, args...)...)
+		if strings.Contains(r.Stdout, proxyPassword) {
+			t.Fatalf("%v leaked the proxy password: %s", args, r.Stdout)
+		}
 	}
 }
 

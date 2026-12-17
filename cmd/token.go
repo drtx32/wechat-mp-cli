@@ -78,7 +78,7 @@ var tokenRefreshCmd = readCommand(&cobra.Command{
 			"account":     account.Alias,
 			"app_id":      account.AppID,
 			"api_base":    cfg.APIBase,
-			"api_proxy":   redactProxy(config.ProxyFor(cfg, account)),
+			"api_proxy":   config.RedactProxy(config.ProxyFor(cfg, account)),
 			"token_ok":    token.AccessToken != "",
 			"expires_in":  token.ExpiresIn,
 			"expires_at":  expiresAt.Format(time.RFC3339),

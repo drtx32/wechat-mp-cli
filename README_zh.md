@@ -126,6 +126,17 @@ wechat-mp-cli doctor --network --compact
 
 `doctor --network` 会返回 `whitelist_state`、`observed_source_ip`、`console_url` 和修复建议。可选的 `--public-ip` 查询回答的是另一个问题，结果单独放在 `public_ip` 字段，永远不会顶替微信观测地址。
 
+结论按证据分级，`whitelist_probe` 字段说明证据来自哪一次请求：
+
+| `whitelist_state` | 含义 |
+| --- | --- |
+| `blocked` | 微信返回 40164：调用方 IP 不在该 AppID 的白名单里，`observed_source_ip` 就是需要添加的地址。 |
+| `not_blocked` | 带上 AppID 的请求没有被白名单拒绝，是后续环节失败（通常是凭据本身）。 |
+| `allowed` | 带凭据的请求成功：AppID、密钥和调用方 IP 一起被接受。 |
+| `unknown` | 没有决定性证据。不带 AppID 的探测在微信侧不触发任何白名单校验，因此永远无法证明白名单已通过。 |
+
+默认探测不带凭据（除非已配置账号）。可用 `--app-id wx123...` 在首次登录前判定某个 AppID 的白名单状态；`allowed` 这一确定结论必须来自带凭据的请求，也就是 `auth login --dry-run` 所做的那一步。
+
 如果所有请求都被 IP 拦截，可以改走白名单出口：
 
 ```bash

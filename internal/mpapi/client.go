@@ -229,9 +229,20 @@ func (c *Client) StableToken(ctx context.Context, appID, appSecret string, force
 // caller IP is allowlisted (40164) while the fact that WeChat answered at
 // all proves the network path works.
 //
-// No credential is sent, so the probe cannot mint a token or consume quota.
-func (c *Client) ProbeAllowlist(ctx context.Context) error {
-	endpoint := c.BaseURL + "/cgi-bin/token?grant_type=client_credential"
+// When appID is empty the request is fully anonymous: WeChat has no AppID to
+// evaluate, so the answer says nothing about any account's IP allowlist and
+// can never prove that the allowlist passed. When appID is set, WeChat judges
+// the caller's IP against that AppID's allowlist before it validates the
+// credential, so a 40164 names the address that must be allowlisted.
+//
+// No secret is ever sent, so the probe cannot mint a token or consume quota.
+func (c *Client) ProbeAllowlist(ctx context.Context, appID string) error {
+	values := url.Values{}
+	values.Set("grant_type", "client_credential")
+	if appID != "" {
+		values.Set("appid", appID)
+	}
+	endpoint := c.BaseURL + "/cgi-bin/token?" + values.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err

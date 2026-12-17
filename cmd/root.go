@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -337,27 +336,6 @@ func accessToken(alias string) (*config.Config, config.Account, string, error) {
 // two different source IPs, and only one of them can be allowlisted.
 func apiClientFor(cfg *config.Config, account config.Account) (*mpapi.Client, error) {
 	return mpapi.NewWithProxy(cfg.APIBase, config.ProxyFor(cfg, account))
-}
-
-// redactProxy removes the credentials from a proxy URL so a URL that carries
-// a password never reaches stdout, stderr, an error envelope or the audit
-// log.
-func redactProxy(raw string) string {
-	value := strings.TrimSpace(raw)
-	if value == "" {
-		return ""
-	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.User == nil {
-		return value
-	}
-	if _, hasPassword := parsed.User.Password(); !hasPassword {
-		return value
-	}
-	// "redacted" has no characters a URL encoder would escape, so the
-	// marker stays readable in the output.
-	parsed.User = url.UserPassword(parsed.User.Username(), "redacted")
-	return parsed.String()
 }
 
 // markUntrusted lists the subtrees of res that carry external, uncontrolled

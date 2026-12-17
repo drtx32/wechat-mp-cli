@@ -39,22 +39,33 @@ type PendingLogin struct {
 	// cached on save so the first business command after login does not mint
 	// a second token.
 	AccessToken string
-	ExpiresIn   int
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
+	// TokenExpiresAt is the ABSOLUTE expiry of that token, fixed when the
+	// verification happened. It is deliberately not recomputed at confirm
+	// time: waiting between --dry-run and --confirm must not extend the
+	// token's lifetime beyond what WeChat granted.
+	TokenExpiresAt time.Time
+	// ExpiresIn is the lifetime WeChat reported, kept for reporting only.
+	ExpiresIn int
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 type diskPendingLogin struct {
-	ID           string    `json:"id"`
-	Alias        string    `json:"alias"`
-	AppID        string    `json:"app_id"`
-	AppSecretEnc string    `json:"app_secret_enc"`
-	Proxy        string    `json:"proxy,omitempty"`
-	MakeDefault  bool      `json:"make_default,omitempty"`
-	AccessToken  string    `json:"access_token,omitempty"`
-	ExpiresIn    int       `json:"expires_in,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	ExpiresAt    time.Time `json:"expires_at"`
+	ID           string `json:"id"`
+	Alias        string `json:"alias"`
+	AppID        string `json:"app_id"`
+	AppSecretEnc string `json:"app_secret_enc"`
+	Proxy        string `json:"proxy,omitempty"`
+	MakeDefault  bool   `json:"make_default,omitempty"`
+	// AccessTokenEnc is the verification token, encrypted with the same
+	// machine-bound key as the AppSecret. A bearer token is a usable
+	// credential, so it must never sit on disk in clear text.
+	AccessTokenEnc string `json:"access_token_enc,omitempty"`
+	// TokenExpiresAt is the absolute expiry of the verification token.
+	TokenExpiresAt time.Time `json:"token_expires_at,omitempty"`
+	ExpiresIn      int       `json:"expires_in,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	ExpiresAt      time.Time `json:"expires_at"`
 }
 
 // ErrNoPendingLogin reports that there is nothing to confirm — either no
@@ -90,17 +101,30 @@ func SavePendingLogin(p *PendingLogin) error {
 	if err != nil {
 		return fmt.Errorf("encrypting pending app secret: %w", err)
 	}
+	tokenEnc := ""
+	if p.AccessToken != "" {
+		// The access token is a bearer credential: it is encrypted on disk
+		// with the same machine-bound key as the app secret.
+		tokenEnc, err = encrypt(p.AccessToken)
+		if err != nil {
+			return fmt.Errorf("encrypting pending access token: %w", err)
+		}
+	}
+	if p.TokenExpiresAt.IsZero() && p.ExpiresIn > 0 {
+		p.TokenExpiresAt = now.Add(time.Duration(p.ExpiresIn) * time.Second)
+	}
 	disk := diskPendingLogin{
-		ID:           p.ID,
-		Alias:        p.Alias,
-		AppID:        p.AppID,
-		AppSecretEnc: secretEnc,
-		Proxy:        p.Proxy,
-		MakeDefault:  p.MakeDefault,
-		AccessToken:  p.AccessToken,
-		ExpiresIn:    p.ExpiresIn,
-		CreatedAt:    p.CreatedAt,
-		ExpiresAt:    p.ExpiresAt,
+		ID:             p.ID,
+		Alias:          p.Alias,
+		AppID:          p.AppID,
+		AppSecretEnc:   secretEnc,
+		Proxy:          p.Proxy,
+		MakeDefault:    p.MakeDefault,
+		AccessTokenEnc: tokenEnc,
+		TokenExpiresAt: p.TokenExpiresAt,
+		ExpiresIn:      p.ExpiresIn,
+		CreatedAt:      p.CreatedAt,
+		ExpiresAt:      p.ExpiresAt,
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
@@ -141,17 +165,25 @@ func LoadPendingLogin() (*PendingLogin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decrypting pending app secret: %w", err)
 	}
+	token := ""
+	if disk.AccessTokenEnc != "" {
+		token, err = decrypt(disk.AccessTokenEnc)
+		if err != nil {
+			return nil, fmt.Errorf("decrypting pending access token: %w", err)
+		}
+	}
 	return &PendingLogin{
-		ID:          disk.ID,
-		Alias:       disk.Alias,
-		AppID:       disk.AppID,
-		AppSecret:   secret,
-		Proxy:       disk.Proxy,
-		MakeDefault: disk.MakeDefault,
-		AccessToken: disk.AccessToken,
-		ExpiresIn:   disk.ExpiresIn,
-		CreatedAt:   disk.CreatedAt,
-		ExpiresAt:   disk.ExpiresAt,
+		ID:             disk.ID,
+		Alias:          disk.Alias,
+		AppID:          disk.AppID,
+		AppSecret:      secret,
+		Proxy:          disk.Proxy,
+		MakeDefault:    disk.MakeDefault,
+		AccessToken:    token,
+		TokenExpiresAt: disk.TokenExpiresAt,
+		ExpiresIn:      disk.ExpiresIn,
+		CreatedAt:      disk.CreatedAt,
+		ExpiresAt:      disk.ExpiresAt,
 	}, nil
 }
 

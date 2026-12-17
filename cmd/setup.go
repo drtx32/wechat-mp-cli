@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -40,6 +41,15 @@ var accountAddCmd = writeCommand(&cobra.Command{
 			"secret_set":   secret != "",
 			"make_default": accountAdd.makeDefault,
 		}
+		// The preview is what the dry-run prints; the confirm token is bound
+		// to the payload. A proxy URL may carry a password, so the preview
+		// shows the redacted form while the binding keeps the exact value.
+		preview := map[string]any{
+			"alias":        accountAdd.alias,
+			"app_id":       accountAdd.appID,
+			"secret_set":   secret != "",
+			"make_default": accountAdd.makeDefault,
+		}
 		if err := required(accountAdd.alias, "--alias"); err != nil {
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 		}
@@ -55,8 +65,9 @@ var accountAddCmd = writeCommand(&cobra.Command{
 				return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 			}
 			payload["proxy"] = proxy
+			preview["proxy"] = config.RedactProxy(proxy)
 		}
-		ok, err := confirmWrite("setup.account.add", payload, payload)
+		ok, err := confirmWrite("setup.account.add", payload, preview)
 		if err != nil || !ok {
 			return err
 		}
@@ -209,7 +220,7 @@ var accountTestCmd = readCommand(&cobra.Command{
 			"account":    account.Alias,
 			"app_id":     account.AppID,
 			"api_base":   cfg.APIBase,
-			"api_proxy":  redactProxy(config.ProxyFor(cfg, account)),
+			"api_proxy":  config.RedactProxy(config.ProxyFor(cfg, account)),
 			"token_ok":   strings.TrimSpace(token.AccessToken) != "",
 			"expires_in": token.ExpiresIn,
 		})
@@ -234,7 +245,7 @@ var proxySetCmd = writeCommand(&cobra.Command{
 		payload := map[string]any{"api_proxy": proxySetURL}
 		// The preview shows the redacted URL: a proxy URL may carry a
 		// password, and the dry-run preview is printed to stdout.
-		preview := map[string]any{"api_proxy": redactProxy(proxySetURL)}
+		preview := map[string]any{"api_proxy": config.RedactProxy(proxySetURL)}
 		ok, err := confirmWrite("setup.proxy.set", payload, preview)
 		if err != nil || !ok {
 			return err
@@ -249,7 +260,7 @@ var proxySetCmd = writeCommand(&cobra.Command{
 		}
 		return printData(map[string]any{
 			"saved":       true,
-			"api_proxy":   redactProxy(saved.APIProxy),
+			"api_proxy":   config.RedactProxy(saved.APIProxy),
 			"api_base":    saved.APIBase,
 			"config_path": config.FilePath(),
 		})
@@ -292,12 +303,12 @@ var proxyStatusCmd = readCommand(&cobra.Command{
 			}
 			overrides = append(overrides, map[string]any{
 				"alias": account.Alias,
-				"proxy": redactProxy(account.Proxy),
+				"proxy": config.RedactProxy(account.Proxy),
 			})
 		}
 		return printData(map[string]any{
 			"api_base":          cfg.APIBase,
-			"api_proxy":         redactProxy(cfg.APIProxy),
+			"api_proxy":         config.RedactProxy(cfg.APIProxy),
 			"enabled":           strings.TrimSpace(cfg.APIProxy) != "",
 			"account_overrides": overrides,
 			"examples": []string{
@@ -335,7 +346,13 @@ func validateProxyURL(value string) error {
 	}
 	parsed, err := url.Parse(value)
 	if err != nil {
-		return err
+		// The parser's error quotes the URL, which may carry a password, so
+		// only the reason is reported.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return fmt.Errorf("the proxy URL is invalid: %w", urlErr.Err)
+		}
+		return fmt.Errorf("the proxy URL is invalid: %w", err)
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "http", "https", "socks5", "socks5h":

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -362,11 +363,62 @@ func PublicAccounts(cfg *Config) []PublicAccount {
 			HasAppSecret:     a.AppSecret != "",
 			SecretStorage:    a.Storage,
 			AppSecretPreview: previewSecret(a.AppSecret),
-			Proxy:            a.Proxy,
-			EffectiveProxy:   ProxyFor(cfg, a),
+			// The proxy URLs are redacted: a proxy URL may carry a password,
+			// and a public record is printed to stdout.
+			Proxy:          RedactProxy(a.Proxy),
+			EffectiveProxy: RedactProxy(ProxyFor(cfg, a)),
 		})
 	}
 	return out
+}
+
+// RedactProxy removes the password from a proxy URL so a URL that carries
+// credentials never reaches stdout, stderr, an error envelope or the audit
+// log. A URL without credentials is returned unchanged.
+func RedactProxy(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.User == nil {
+		// A URL the parser rejects is still a URL that may carry a
+		// password, so the userinfo is redacted textually.
+		return redactUserInfo(value)
+	}
+	if _, hasPassword := parsed.User.Password(); !hasPassword {
+		return value
+	}
+	// "redacted" has no characters a URL encoder would escape, so the marker
+	// stays readable in the output.
+	parsed.User = url.UserPassword(parsed.User.Username(), "redacted")
+	return parsed.String()
+}
+
+// redactUserInfo removes the password from the userinfo of a URL that
+// url.Parse could not handle. It only touches the authority section, so the
+// rest of the URL is preserved byte for byte.
+func redactUserInfo(value string) string {
+	schemeEnd := strings.Index(value, "//")
+	if schemeEnd < 0 {
+		return value
+	}
+	authorityStart := schemeEnd + 2
+	authorityEnd := len(value)
+	if idx := strings.IndexAny(value[authorityStart:], "/?#"); idx >= 0 {
+		authorityEnd = authorityStart + idx
+	}
+	authority := value[authorityStart:authorityEnd]
+	at := strings.LastIndex(authority, "@")
+	if at < 0 {
+		return value
+	}
+	userinfo := authority[:at]
+	colon := strings.Index(userinfo, ":")
+	if colon < 0 {
+		return value
+	}
+	return value[:authorityStart] + userinfo[:colon] + ":redacted" + authority[at:] + value[authorityEnd:]
 }
 
 func applyEnv(cfg *Config) {

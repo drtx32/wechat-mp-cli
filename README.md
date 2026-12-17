@@ -144,6 +144,21 @@ wechat-mp-cli doctor --network --compact
 *different* question from the WeChat-observed address and is reported
 separately, under `public_ip` — it is never a substitute for it.
 
+The verdict is graded by the evidence behind it, and `whitelist_probe` names
+that evidence:
+
+| `whitelist_state` | meaning |
+| --- | --- |
+| `blocked` | WeChat returned 40164: the caller IP is not in that AppID's allowlist. `observed_source_ip` names the address to add. |
+| `not_blocked` | A request that carried the AppID was *not* rejected by the allowlist; it failed later, usually on the credential. |
+| `allowed` | A credentialed request succeeded: AppID, secret and caller IP were accepted together. |
+| `unknown` | No conclusive evidence. A probe without an AppID makes WeChat evaluate no allowlist at all, so it can never prove that the allowlist passed. |
+
+The probe is credential-free unless an account is configured. Pass
+`--app-id wx123...` to judge one AppID's allowlist before the first sign-in;
+the conclusive `allowed` verdict always needs a credentialed request, which
+is what `auth login --dry-run` performs.
+
 When the caller IP is blocked on every request, route the traffic through an
 allowlisted egress instead:
 

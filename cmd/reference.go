@@ -330,7 +330,7 @@ var commandExamples = map[string][]string{
 	"remote ssh-command":                  {"wechat-mp-cli remote ssh-command --host server.example.com --user deploy --local-port 1080 --compact"},
 	"webhook verify":                      {"wechat-mp-cli webhook verify --token <token> --timestamp 1700000000 --nonce abc123 --signature <signature> --compact"},
 	"context":                             {"wechat-mp-cli context --compact"},
-	"doctor":                              {"wechat-mp-cli doctor --compact"},
+	"doctor":                              {"wechat-mp-cli doctor --compact", "wechat-mp-cli doctor --network --compact"},
 	"reference":                           {"wechat-mp-cli reference --compact"},
 	"changelog":                           {"wechat-mp-cli changelog --compact"},
 	"update":                              {"wechat-mp-cli update --compact", "wechat-mp-cli update --check --compact", "wechat-mp-cli update --dry-run --compact"},

@@ -72,9 +72,9 @@ func TestRedactProxyKeepsThePasswordOut(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := redactProxy(tt.in)
+			got := config.RedactProxy(tt.in)
 			if got != tt.want {
-				t.Fatalf("redactProxy(%q) = %q, want %q", tt.in, got, tt.want)
+				t.Fatalf("RedactProxy(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 			if strings.Contains(got, "secret") {
 				t.Fatalf("the password survived redaction: %q", got)
