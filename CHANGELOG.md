@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Serialize config, token-cache and pending-login lock recovery across CLI
+  processes so inspecting an abandoned marker cannot interrupt a newer writer.
+
 - **A proxy password can no longer leak into the account roster.**
   `PublicAccounts` printed the per-account and effective proxy verbatim, so a
   proxy URL of the form `http://user:password@host` reached stdout — in

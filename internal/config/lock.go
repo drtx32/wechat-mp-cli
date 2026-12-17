@@ -23,7 +23,14 @@ import (
 // configuration may clear a cached token (config lock held, token lock taken
 // second) but never the other way round.
 //
-// The lock is a create-exclusive marker file that carries its owner's pid and
+// A persistent guard file is locked by the OS for the entire critical section,
+// including every check, creation, or recovery of the legacy marker. Never
+// rename or remove the guard: all contenders must lock the same file. The OS
+// releases it when a process exits, even when defers do not run. Keep the
+// marker protocol so existing state directories and older CLIs can still
+// recognize a live holder.
+//
+// The create-exclusive marker file carries its owner's pid and
 // a unique token. While the owner holds the lock it refreshes the file's
 // timestamp every lockHeartbeatInterval, so the timestamp answers "is the
 // owner still there?" and not "when did the owner start?". Elapsed time
@@ -80,10 +87,9 @@ func lockPath(name string) string {
 	return filepath.Join(Dir(), name)
 }
 
-// withFileLock runs fn while holding the named exclusive lock. The lock is a
-// create-exclusive marker file: the winner creates it, the others poll until
-// it disappears. A lock whose owner stopped heartbeating (a killed process)
-// is broken once it is stale, so a crashed run cannot wedge the CLI forever.
+// withFileLock runs fn under the process lock and maintains the compatibility
+// marker. A contender cannot observe or recover a marker until the process lock
+// is held. All current-version contenders share the same acquisition deadline.
 //
 // withFileLock must not be nested for the SAME lock file: every helper that
 // takes a lock writes a single file and never calls another helper that
@@ -95,6 +101,26 @@ func withFileLock(name string, fn func() error) error {
 	}
 	path := lockPath(name)
 	deadline := time.Now().Add(lockTimeout)
+	guard, err := os.OpenFile(path+".guard", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("opening state lock guard: %w", err)
+	}
+	defer func() { _ = guard.Close() }()
+	for {
+		locked, err := tryStateGuard(guard)
+		if err != nil {
+			return fmt.Errorf("acquiring state lock guard: %w", err)
+		}
+		if locked {
+			defer unlockStateGuard(guard)
+			break
+		}
+		if time.Now().After(deadline) {
+			owner, ownerErr := readLockOwner(path)
+			return stateLockTimeout(path, owner, ownerErr)
+		}
+		time.Sleep(lockRetryDelay)
+	}
 	for {
 		token, err := randomID()
 		if err != nil {
@@ -120,7 +146,6 @@ func withFileLock(name string, fn func() error) error {
 		owner, ownerErr := readLockOwner(path)
 		if ownerErr == nil && owner.age > lockStaleAfter {
 			if breakStaleLock(path, owner) {
-				deadline = time.Now().Add(lockTimeout)
 				continue
 			}
 		}
@@ -128,15 +153,18 @@ func withFileLock(name string, fn func() error) error {
 			// Give up WITHOUT breaking the lock: the owner may still be
 			// working — and taking its lock away would let two writers into
 			// the same critical section.
-			message := fmt.Sprintf("acquiring state lock: timed out after %s", lockTimeout)
-			if ownerErr == nil && owner.pid > 0 {
-				message += fmt.Sprintf(" (held by pid %d)", owner.pid)
-			}
-			message += fmt.Sprintf("; the holder's lock was left in place at %s", path)
-			return fmt.Errorf("%s", message)
+			return stateLockTimeout(path, owner, ownerErr)
 		}
 		time.Sleep(lockRetryDelay)
 	}
+}
+
+func stateLockTimeout(path string, owner lockOwner, ownerErr error) error {
+	pid := ""
+	if ownerErr == nil && owner.pid > 0 {
+		pid = fmt.Sprintf(" (held by pid %d)", owner.pid)
+	}
+	return fmt.Errorf("acquiring state lock: timed out after %s%s; did not remove the holder's lock at %s", lockTimeout, pid, path)
 }
 
 // lockOwner describes what a lock file says about its owner.
@@ -261,8 +289,9 @@ func releaseLock(path, token string, created os.FileInfo) {
 
 // breakStaleLock removes a lock file whose owner stopped heartbeating.
 //
-// The file is moved aside first and compared by identity, so a lock that was
-// taken over by a live owner in the meantime is put back instead of deleted.
+// The caller must hold the persistent guard from before reading seen until
+// after its critical section. The identity check remains a precaution for
+// legacy processes which only understand the marker.
 func breakStaleLock(path string, seen lockOwner) bool {
 	suffix, err := randomID()
 	if err != nil {

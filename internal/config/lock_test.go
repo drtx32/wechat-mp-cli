@@ -313,3 +313,65 @@ func TestReleaseDoesNotRemoveAnotherOwnersLock(t *testing.T) {
 		t.Fatalf("the other owner's lock was replaced: %q", data)
 	}
 }
+
+// While a process owns the guard, an old marker is not evidence that the
+// critical section is vacant. The marker may also be absent during a handoff.
+func TestLockGuardSerializesStaleRecovery(t *testing.T) {
+	resetConfigDirForKeyringTest(t)
+	path := lockPath(configLockFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	guard, err := os.OpenFile(path+".guard", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = guard.Close() }()
+	if locked, err := tryStateGuard(guard); err != nil || !locked {
+		t.Fatalf("taking test guard: locked=%t, err=%v", locked, err)
+	}
+
+	if err := os.WriteFile(path, []byte("424242 abandoned\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-2 * lockStaleAfter)
+	if err := os.Chtimes(path, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "critical.log")
+	waiter := startLockHelper(t, configLockFile, map[string]string{
+		"WECHAT_MP_CLI_TEST_LOG": logPath,
+	})
+	if code := waiter.wait(t); code != 3 {
+		t.Fatalf("waiter exit=%d; wanted timeout while guard is held", code)
+	}
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("waiter entered guarded section: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("waiter touched the stale marker before acquiring the guard: %v", err)
+	}
+
+	// A different state file has a different guard and remains usable.
+	if err := withFileLock(tokenLockFile, func() error { return nil }); err != nil {
+		t.Fatalf("unrelated lock blocked: %v", err)
+	}
+	unlockStateGuard(guard)
+	const n = 5
+	writers := make([]*lockHelper, 0, n)
+	for i := 0; i < n; i++ {
+		writers = append(writers, startLockHelper(t, configLockFile, map[string]string{
+			"WECHAT_MP_CLI_TEST_LOG":  logPath,
+			"WECHAT_MP_CLI_TEST_HOLD": "100ms",
+		}))
+	}
+	for _, writer := range writers {
+		if code := writer.wait(t); code != 0 {
+			t.Fatalf("writer exit=%d after abandoned marker recovery", code)
+		}
+	}
+	if got := strings.Join(readLogLines(t, logPath), " "); got != strings.TrimSpace(strings.Repeat("start end ", n)) {
+		t.Fatalf("callbacks overlapped or did not all finish: %s", got)
+	}
+}
