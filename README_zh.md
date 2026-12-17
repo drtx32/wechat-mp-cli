@@ -138,6 +138,8 @@ wechat-mp-cli doctor --network --compact
 
 默认探测不带凭据（除非已配置账号）。可用 `--app-id wx123...` 在首次登录前判定某个 AppID 的白名单状态；`allowed` 这一确定结论必须来自带凭据的请求，也就是 `auth login --dry-run` 所做的那一步。
 
+带凭据的探测只判定它自己的账号：当 `--app-id` 与解析出的账号 AppID 不同时，该 AppID 只经过**不带凭据**的探测（结论仅基于带 AppID 的探测，账号自己的凭据不会被算到别的账号头上）。
+
 如果所有请求都被 IP 拦截，可以改走白名单出口：
 
 ```bash

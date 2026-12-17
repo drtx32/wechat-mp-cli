@@ -135,7 +135,8 @@ func checkNetwork(cfg *config.Config) (doctorCheck, *networkDiagnostics) {
 	// The AppID whose allowlist the question is asked about. A request that
 	// carries an AppID makes WeChat evaluate that account's allowlist; a
 	// request without one cannot prove anything about it.
-	probeAppID := strings.TrimSpace(doctorNetworkFlags.appID)
+	requestedAppID := strings.TrimSpace(doctorNetworkFlags.appID)
+	probeAppID := requestedAppID
 	if probeAppID == "" && accountErr == nil {
 		probeAppID = strings.TrimSpace(account.AppID)
 	}
@@ -206,8 +207,24 @@ func checkNetwork(cfg *config.Config) (doctorCheck, *networkDiagnostics) {
 	// Step 2: the credentialed probe. It is the only evidence that can prove
 	// the allowlist PASSED, because only here do the AppID, the secret and
 	// the caller IP meet at WeChat's allowlist check.
-	if diag.WhitelistState != whitelistStateBlocked && accountErr == nil &&
-		account.AppID != "" && account.AppSecret != "" {
+	//
+	// It may only judge the AppID the verdict is about. An explicit --app-id
+	// that is not the resolved account's app_id describes a DIFFERENT
+	// account, and crediting that account's credential to it would report
+	// an allowlist state nobody verified — through the default account's
+	// egress path, no less. Such a probe is skipped instead.
+	credentialedAppID := ""
+	if accountErr == nil {
+		credentialedAppID = strings.TrimSpace(account.AppID)
+	}
+	switch {
+	case diag.WhitelistState == whitelistStateBlocked:
+		// A 40164 is conclusive for the probed AppID; nothing more to ask.
+	case credentialedAppID != "" && probeAppID != "" && credentialedAppID != probeAppID:
+		diag.Note = strings.TrimSpace(diag.Note + fmt.Sprintf(
+			" The credentialed probe was skipped: %s is not the resolved account's app_id (%s), so that account's credential could not prove anything about %s. Run 'wechat-mp-cli doctor --network' without --app-id to verify the account itself.",
+			probeAppID, credentialedAppID, probeAppID))
+	case credentialedAppID != "" && account.AppSecret != "":
 		diag.WhitelistProbe = whitelistProbeCredentialed
 		_, credErr := client.StableToken(ctx, account.AppID, account.AppSecret, false)
 		switch {

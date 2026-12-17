@@ -668,6 +668,34 @@ func TestDoctorNetworkProvesTheAllowlistWithCredentials(t *testing.T) {
 	}
 }
 
+// TestDoctorNetworkDoesNotCreditAnotherAccountsCredential is the regression
+// for the P2 review finding: an explicit --app-id that is not the account's
+// app_id must not be judged with that account's credential.
+//
+// The credentialed probe of the configured account says nothing about another
+// app_id's allowlist, so the verdict must stay unproven.
+func TestDoctorNetworkDoesNotCreditAnotherAccountsCredential(t *testing.T) {
+	home := t.TempDir()
+	upstream := newUpstream(t, upstreamResponse{body: tokenOK})
+	// The harness credentials belong to another app_id than the one the
+	// probe judges.
+	r := runCLIAt(home, upstream.URL, nil, "--format", "json", "doctor", "--network", "--app-id", "wx-other")
+	data := decodeOK(t, r)
+	network, _ := data["network"].(map[string]any)
+	if network == nil {
+		t.Fatalf("doctor --network returned no network block: %s", r.Stdout)
+	}
+	if network["app_id"] != "wx-other" {
+		t.Fatalf("app_id = %v, want the requested one", network["app_id"])
+	}
+	if network["whitelist_state"] == "allowed" {
+		t.Fatalf("another app_id was credited with the account's credential: %s", r.Stdout)
+	}
+	if network["whitelist_probe"] == "credentialed" {
+		t.Fatalf("the credentialed probe ran for another app_id: %s", r.Stdout)
+	}
+}
+
 // TestDoctorNetworkClearsTheStaleErrorOnACredentialedSuccess is the
 // regression for the P3 review finding: the credential-free probe fails with a
 // business error and the credentialed probe then succeeds, so the diagnostic

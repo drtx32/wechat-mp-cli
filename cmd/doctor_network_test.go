@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/fatecannotbealtered/wechat-mp-cli/internal/config"
@@ -133,6 +134,94 @@ func TestDoctorNetworkDoesNotPassOnARefusedCredential(t *testing.T) {
 	}
 	if check.Status == "pass" {
 		t.Fatalf("the network check passed although the credential was refused: %+v", check)
+	}
+}
+
+// TestDoctorNetworkDoesNotCreditAnotherAccountsCredential is the regression
+// for the P2 review finding: an explicit --app-id that is not the resolved
+// account's app_id must not be judged with that account's credential.
+//
+// The credentialed probe of account A says nothing about B's allowlist — and
+// it leaves through A's own egress path, so crediting it to B would report
+// an allowlist state nobody verified.
+func TestDoctorNetworkDoesNotCreditAnotherAccountsCredential(t *testing.T) {
+	// The account's proxy records what goes through it. The credentialed
+	// probe would leave through the same path, so the recording proves
+	// whether it ran at all.
+	var mu sync.Mutex
+	var paths []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"errcode":41002,"errmsg":"appid missing"}`))
+	}))
+	t.Cleanup(proxy.Close)
+
+	cfg := &config.Config{
+		// Unroutable on purpose: the account's proxy answers every request,
+		// so nothing ever reaches a real endpoint.
+		APIBase:        "http://127.0.0.1:1",
+		DefaultAccount: "prod",
+		Accounts: []config.Account{{
+			Alias: "prod", AppID: "wx-account", AppSecret: "synthetic-secret",
+			Source: "config", Proxy: proxy.URL,
+		}},
+	}
+	previous := doctorNetworkFlags.appID
+	doctorNetworkFlags.appID = "wx-other"
+	t.Cleanup(func() { doctorNetworkFlags.appID = previous })
+
+	check, diag := checkNetwork(cfg)
+	if diag.AppID != "wx-other" {
+		t.Fatalf("app_id = %q, want the requested one", diag.AppID)
+	}
+	if diag.WhitelistState == whitelistStateAllowed {
+		t.Fatalf("another app_id was credited with this account's credential: %+v", diag)
+	}
+	if diag.WhitelistProbe == whitelistProbeCredentialed {
+		t.Fatalf("the credentialed probe ran for another app_id: %+v", diag)
+	}
+	if check.Status == "pass" {
+		t.Fatalf("the check passed on another app_id's behalf: %+v", check)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, path := range paths {
+		if strings.Contains(path, "/cgi-bin/stable_token") {
+			t.Fatalf("the credentialed probe ran for another app_id: %v", paths)
+		}
+	}
+}
+
+// TestDoctorNetworkStillVerifiesTheAccountWithItsOwnAppID is the positive
+// control: an --app-id that IS the account's app_id keeps the credentialed
+// probe, and the account is verified as before.
+func TestDoctorNetworkStillVerifiesTheAccountWithItsOwnAppID(t *testing.T) {
+	upstream := doctorStagedUpstream(t,
+		`{"errcode":41002,"errmsg":"appid missing"}`,
+		`{"access_token":"synthetic-token","expires_in":7200}`)
+	cfg := &config.Config{
+		APIBase:        upstream.URL,
+		DefaultAccount: "prod",
+		Accounts: []config.Account{{
+			Alias: "prod", AppID: "wx-account", AppSecret: "synthetic-secret", Source: "config",
+		}},
+	}
+	previous := doctorNetworkFlags.appID
+	doctorNetworkFlags.appID = "wx-account"
+	t.Cleanup(func() { doctorNetworkFlags.appID = previous })
+
+	check, diag := checkNetwork(cfg)
+	if diag.WhitelistState != whitelistStateAllowed {
+		t.Fatalf("whitelist_state = %q, want allowed", diag.WhitelistState)
+	}
+	if diag.WhitelistProbe != whitelistProbeCredentialed {
+		t.Fatalf("whitelist_probe = %q, want credentialed", diag.WhitelistProbe)
+	}
+	if check.Status != "pass" {
+		t.Fatalf("the network check status = %q, want pass", check.Status)
 	}
 }
 

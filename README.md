@@ -160,6 +160,11 @@ The probe is credential-free unless an account is configured. Pass
 the conclusive `allowed` verdict always needs a credentialed request, which
 is what `auth login --dry-run` performs.
 
+The credentialed probe only ever judges the account it belongs to: an
+`--app-id` that is not the resolved account's AppID is probed **without** a
+credential (the verdict then rests on the AppID probe alone, and the account's
+own credential is never credited to another account).
+
 When the caller IP is blocked on every request, route the traffic through an
 allowlisted egress instead:
 

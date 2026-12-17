@@ -225,7 +225,12 @@ func saveLocked(cfg *Config) error {
 		// A logged-out account keeps its alias and app_id but holds no
 		// secret: drop any stored secret instead of writing an empty one.
 		if strings.TrimSpace(a.AppSecret) == "" {
-			deleteSecret(appID)
+			// The stored secret is keyed by app_id, so every alias of the
+			// same Official Account shares ONE entry: drop it only when no
+			// other alias of that app_id still depends on it.
+			if !secretHeldByOtherAlias(cfg, a.Alias, appID) {
+				deleteSecret(appID)
+			}
 			a.Storage = ""
 			disk.Accounts = append(disk.Accounts, entry)
 			continue
@@ -314,6 +319,10 @@ func ProxyFor(cfg *Config, account Account) string {
 // token for that app_id is discarded. The alias and app_id stay in the
 // configuration so the account remains visible in the roster, credential-less.
 // It reports whether an account with that alias existed.
+//
+// The stored secret is keyed by app_id, so every alias of the same Official
+// Account shares ONE entry: signing one alias out leaves the shared entry in
+// place as long as another alias of that app_id still holds a credential.
 func LogoutAccount(cfg *Config, alias string) (Account, bool) {
 	alias = strings.TrimSpace(alias)
 	if alias == "" {
@@ -324,13 +333,48 @@ func LogoutAccount(cfg *Config, alias string) (Account, bool) {
 			continue
 		}
 		appID := strings.TrimSpace(a.AppID)
-		deleteSecret(appID)
-		_ = ClearCachedToken(appID)
+		// The alias gives up its credential first; the shared entry then
+		// only goes away when no other alias of that app_id needs it.
 		cfg.Accounts[i].AppSecret = ""
 		cfg.Accounts[i].Storage = ""
+		if !secretHeldByOtherAlias(cfg, alias, appID) {
+			deleteSecret(appID)
+		}
+		_ = ClearCachedToken(appID)
 		return cfg.Accounts[i], true
 	}
 	return Account{}, false
+}
+
+// secretHeldByOtherAlias reports whether another alias of the same app_id
+// still depends on the stored secret.
+//
+// The stored secret is keyed by app_id — the OS keyring entry and the
+// encrypted file slot both are — so every alias of the same Official Account
+// shares ONE stored secret. Dropping it because ONE alias was signed out
+// would take the other alias's credential with it.
+//
+// The alias that is given up is skipped: it no longer holds anything.
+func secretHeldByOtherAlias(cfg *Config, alias, appID string) bool {
+	appID = strings.TrimSpace(appID)
+	alias = strings.TrimSpace(alias)
+	if appID == "" {
+		return false
+	}
+	for _, a := range cfg.Accounts {
+		if strings.TrimSpace(a.Alias) == alias {
+			continue
+		}
+		if strings.TrimSpace(a.AppID) != appID {
+			continue
+		}
+		// The alias holds a credential, or the configuration says its
+		// secret lives in the OS keyring under this app_id.
+		if strings.TrimSpace(a.AppSecret) != "" || strings.TrimSpace(a.Storage) == storageKeyring {
+			return true
+		}
+	}
+	return false
 }
 
 func RemoveAccount(cfg *Config, alias string) bool {
@@ -338,19 +382,35 @@ func RemoveAccount(cfg *Config, alias string) bool {
 	if alias == "" {
 		return false
 	}
-	next := cfg.Accounts[:0]
+	removedAppID := ""
 	removed := false
 	for _, a := range cfg.Accounts {
 		if a.Alias == alias {
+			removedAppID = strings.TrimSpace(a.AppID)
 			removed = true
-			// Best-effort cleanup of the keyring secret and cached token.
-			deleteSecret(strings.TrimSpace(a.AppID))
-			_ = ClearCachedToken(strings.TrimSpace(a.AppID))
+			break
+		}
+	}
+	if !removed {
+		return false
+	}
+	// The scan runs before the roster is rebuilt, so it still sees every
+	// alias: the shared secret survives while another alias of the same
+	// app_id holds a credential.
+	keepSecret := secretHeldByOtherAlias(cfg, alias, removedAppID)
+	remaining := make([]Account, 0, len(cfg.Accounts))
+	for _, a := range cfg.Accounts {
+		if a.Alias == alias {
 			continue
 		}
-		next = append(next, a)
+		remaining = append(remaining, a)
 	}
-	cfg.Accounts = next
+	cfg.Accounts = remaining
+	if !keepSecret {
+		// Best-effort cleanup of the keyring secret and cached token.
+		deleteSecret(removedAppID)
+	}
+	_ = ClearCachedToken(removedAppID)
 	if cfg.DefaultAccount == alias {
 		cfg.DefaultAccount = ""
 		if len(cfg.Accounts) > 0 {

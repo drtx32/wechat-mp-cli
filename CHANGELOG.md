@@ -98,6 +98,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the earlier credential-free stage stayed in the output, so a passing
   diagnosis still carried an error code from the probe that preceded it. The
   success path clears both fields.
+- **`doctor --network` no longer credits one account's credential to another
+  app_id.** With an explicit `--app-id` that is not the resolved account's
+  AppID, the credentialed probe ran with the account's own secret and
+  reported its result as the verdict for the requested app_id — through that
+  account's egress path, no less. The credentialed probe now only judges the
+  AppID the verdict is about; for another AppID it is skipped and the note
+  says why, so the verdict rests on the AppID probe alone.
+- **Signing one alias out no longer takes another alias's credential with
+  it.** The stored secret is keyed by app_id, so every alias of the same
+  Official Account shares ONE entry. A configuration in which one alias held
+  no credential dropped that shared entry on every save — and the roster
+  order decided whether the account that still needed it lost it. The stored
+  secret is now dropped only when no alias of that app_id holds a credential
+  any more: on save, on sign-out and on purge.
 
 ## [1.0.12] - 2026-08-26
 
