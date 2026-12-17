@@ -69,6 +69,7 @@ make build
 | `WECHAT_MP_CLI_APP_SECRET` | 微信公众号 AppSecret |
 | `WECHAT_MP_CLI_API_BASE` | API Base 覆盖，默认 `https://api.weixin.qq.com` |
 | `WECHAT_MP_CLI_API_PROXY` | 可选 API 代理，例如 `socks5://127.0.0.1:1080` |
+| `WECHAT_MP_CLI_SECRET_STORAGE` | AppSecret 的存储后端：`keyring`（必须用系统钥匙串）、`encrypted-file`（完全不碰系统钥匙串）、不设置则优先钥匙串、加密文件兜底 |
 
 保存账号：
 
@@ -76,6 +77,81 @@ make build
 export WECHAT_SECRET=...
 wechat-mp-cli setup account add --alias prod --app-id wx123 --secret-env WECHAT_SECRET --default --dry-run --compact
 wechat-mp-cli setup account add --alias prod --app-id wx123 --secret-env WECHAT_SECRET --default --confirm <confirm_token> --compact
+```
+
+## 登录认证
+
+`wechat-mp-cli auth login` 是引导式登录，形态接近 `gh auth login`，但凭据需要从微信公众平台手动复制——微信没有 OAuth 或设备码流程，CLI 不会假装有。
+
+```bash
+wechat-mp-cli auth login --dry-run --compact     # 引导 + 校验
+wechat-mp-cli auth login --confirm <confirm_token> --compact   # 保存
+```
+
+在终端里运行时，它会引导你走公众号后台（我的业务与服务 → 公众号 → 基本配置），询问 AppID 和 AppSecret（密钥输入不回显），用**全新的** token 请求在与业务命令相同的代理路径上校验凭据，并把凭据存进系统钥匙串。非终端环境（Agent / MCP / CI）不会提示、也不会自动打开浏览器，改用 `--alias`、`--app-id`、`--secret-env` 传入：
+
+```bash
+export WECHAT_SECRET=...
+wechat-mp-cli auth login --alias prod --app-id wx123 --secret-env WECHAT_SECRET --dry-run --compact
+wechat-mp-cli auth login --alias prod --app-id wx123 --secret-env WECHAT_SECRET --confirm <confirm_token> --compact
+```
+
+登录不会改动默认账号。需要切换默认账号时显式加 `--default`，或用 `auth switch`。
+
+账号列表：
+
+```bash
+wechat-mp-cli auth list --compact            # 已配置账号
+wechat-mp-cli auth status --compact          # 默认账号的认证状态
+wechat-mp-cli auth status --all --compact    # 全部账号的认证状态
+wechat-mp-cli auth switch --alias prod --dry-run --compact
+wechat-mp-cli auth logout --alias prod --dry-run --compact
+```
+
+`auth logout` 会清除已保存的密钥和缓存的 token，别名仍保留在列表中；加 `--purge` 可以连账号条目一起删除。
+
+## IP 白名单诊断
+
+微信只接受白名单地址发起的请求。当微信以 **40164** 拒绝调用方时，CLI 会报出**微信实际观测到的**地址（绝不会用通用的「查一下我的 IP」代替），提示在公众号后台的 我的业务与服务 → 公众号 → IP 白名单 中添加，可选复制到剪贴板，并在你确认更新后重试：
+
+```
+WeChat rejected the call because this IP is not in the API allowlist:
+    203.0.113.45
+```
+
+不登录也可以查看同样信息：
+
+```bash
+wechat-mp-cli doctor --network --compact
+```
+
+`doctor --network` 会返回 `whitelist_state`、`observed_source_ip`、`console_url` 和修复建议。可选的 `--public-ip` 查询回答的是另一个问题，结果单独放在 `public_ip` 字段，永远不会顶替微信观测地址。
+
+结论按证据分级，`whitelist_probe` 字段说明证据来自哪一次请求：
+
+| `whitelist_state` | 含义 |
+| --- | --- |
+| `blocked` | 微信返回 40164：调用方 IP 不在该 AppID 的白名单里，`observed_source_ip` 就是需要添加的地址。 |
+| `not_blocked` | 带上 AppID 的请求没有被白名单拒绝，是后续环节失败（通常是凭据本身）。 |
+| `allowed` | 带凭据的请求成功：AppID、密钥和调用方 IP 一起被接受。 |
+| `unknown` | 没有决定性证据。不带 AppID 的探测在微信侧不触发任何白名单校验，因此永远无法证明白名单已通过。 |
+
+默认探测不带凭据（除非已配置账号）。可用 `--app-id wx123...` 在首次登录前判定某个 AppID 的白名单状态；`allowed` 这一确定结论必须来自带凭据的请求，也就是 `auth login --dry-run` 所做的那一步。
+
+带凭据的探测只判定它自己的账号：当 `--app-id` 与解析出的账号 AppID 不同时，该 AppID 只经过**不带凭据**的探测（结论仅基于带 AppID 的探测，账号自己的凭据不会被算到别的账号头上）。
+
+如果所有请求都被 IP 拦截，可以改走白名单出口：
+
+```bash
+wechat-mp-cli remote ssh-command --host server.example.com --user deploy --local-port 1080 --compact
+ssh -N -D 127.0.0.1:1080 deploy@server.example.com
+wechat-mp-cli setup proxy set --url socks5://127.0.0.1:1080 --dry-run --compact
+```
+
+也可以给单个账号配置独立代理，让两个账号走不同出口（因而对应不同的白名单 IP）：
+
+```bash
+wechat-mp-cli setup account add --alias prod --app-id wx123 --secret-env WECHAT_SECRET --proxy socks5://127.0.0.1:1080 --dry-run --compact
 ```
 
 ## 核心流程
@@ -126,7 +202,8 @@ wechat-mp-cli setup proxy set --url socks5://127.0.0.1:1080 --dry-run --compact
 
 | 领域 | 命令 |
 | --- | --- |
-| 自描述 | `context`, `doctor`, `reference`, `changelog`, `update --check` |
+| 自描述 | `context`, `doctor`, `doctor --network`, `reference`, `changelog`, `update --check` |
+| 登录认证 | `auth login/list/status/switch/logout` |
 | 账号配置 | `setup account add/list/default/remove/test` |
 | API 代理 | `setup proxy status/set/clear`, `remote ssh-command` |
 | Token | `token status/refresh` |

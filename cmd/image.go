@@ -60,7 +60,7 @@ var imageUploadCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}

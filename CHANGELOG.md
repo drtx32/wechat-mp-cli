@@ -7,6 +7,126 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`auth` command group — guided sign-in and the account roster.**
+  `auth login` gives a `gh auth login`-shaped walkthrough for an Official
+  Account credential: it points at the WeChat console, asks for the AppID and
+  the AppSecret (the secret input is hidden), verifies them with a **fresh**
+  token request over the same transport and proxy the business commands use,
+  and saves them through the existing account configuration and OS-keyring
+  storage. `auth list`, `auth status`, `auth switch` and `auth logout`
+  complete the roster: list the configured accounts, inspect the sign-in state
+  of one or all of them, switch the default account, and forget a stored
+  credential (and its cached token) without dropping the account.
+- **WeChat 40164 (caller IP not in the API allowlist) diagnostics.** When
+  WeChat rejects the caller IP, the CLI parses the address **WeChat itself
+  observed**, shows it prominently, offers to copy it to the clipboard, points
+  at 我的业务与服务 → 公众号 → IP 白名单 in the console, and retries once the
+  operator confirms the allowlist update. A changed address is reported
+  explicitly. A generic public-IP lookup is never substituted for the
+  WeChat-observed address, and no address is claimed when WeChat returned none.
+- **`doctor --network`** probes the WeChat API and reports whether the caller
+  IP is allowlisted, with the observed address, the console URL, the
+  remediation, and the effective (redacted) proxy. The optional
+  `--public-ip` lookup is reported separately from the WeChat-observed
+  address. The verdict is graded by the evidence behind it and
+  `whitelist_probe` names that evidence: `blocked` (WeChat returned 40164),
+  `not_blocked` (a request that carried the AppID was not rejected by the
+  allowlist), `allowed` (a credentialed request succeeded) or `unknown` (no
+  conclusive evidence). `--app-id` judges one AppID's allowlist without a
+  secret, for the case where no account is configured yet.
+- **Per-account API proxy.** An account can carry its own proxy
+  (`setup account add --proxy`, `auth login --proxy`), so two accounts can use
+  different egress paths — and therefore different allowlisted source IPs —
+  without colliding. The global proxy stays the default for accounts without
+  an override. Every business command now builds its client from the resolved
+  account, so the token fetch and the API call leave through the SAME path.
+
+### Changed
+
+- The 40164 error envelope now carries `observed_source_ip`,
+  `console_url`, `whitelist_state` and `remediation`, so an agent can act on
+  the allowlist problem without scraping the message text.
+- Proxy URLs are redacted wherever they are reported (a proxy URL may carry a
+  password), including in the `setup proxy set` dry-run preview.
+- Configuration and token-cache writes are now atomic and serialized across
+  processes: the read-modify-write cycle runs under a lock and the file is
+  replaced by a rename, so a concurrent `auth login` and a token refresh can
+  no longer drop an account.
+- A timeout now reports `E_TIMEOUT` (exit 8) instead of a generic network
+  error.
+- **A proxy password is now stored encrypted, next to the URL.** SEC-SPEC §4
+  says the config file holds zero secrets, so the password is split off the
+  proxy URL and stored as `proxy_password_enc` (the scheme, host, port and
+  username stay readable), for the global proxy, the per-account proxy and the
+  staged sign-in record. A legacy plaintext entry keeps working until the
+  next save migrates it. **Rollback limit:** the encrypted field is only
+  understood by this version and later — a CLI older than this one reads the
+  URL without its password, so the proxy rejects the connection (407), and
+  its next configuration write drops the unknown field, so the password has to
+  be re-entered with `setup proxy set --url …`. Keep the proxy URL with its
+  password at hand before downgrading.
+
+### Fixed
+
+- Serialize config, token-cache and pending-login lock recovery across CLI
+  processes so inspecting an abandoned marker cannot interrupt a newer writer.
+
+- **A proxy password can no longer leak into the account roster.**
+  `PublicAccounts` printed the per-account and effective proxy verbatim, so a
+  proxy URL of the form `http://user:password@host` reached stdout — in
+  `auth list`, `auth status`, `setup account list`, `context` and the
+  `setup account add` dry-run preview. Every proxy URL is now redacted at the
+  source (`config.RedactProxy`), including the ones a URL parser rejects.
+- **The staged access token is no longer written in clear text.**
+  `pending-login.json` held the verification token in a plaintext
+  `access_token` field. It is now encrypted with the same machine-bound key
+  as the staged AppSecret (`access_token_enc`), so the file no longer carries
+  a usable bearer credential.
+- **Confirming a sign-in no longer extends the token's lifetime.** The token
+  cached at the `--confirm` step got a fresh `now + expires_in` deadline, so a
+  slow confirmation handed out a token that outlived what WeChat granted. The
+  absolute deadline is now fixed when the token is minted and carried in the
+  staged record; a token that expired before the confirmation is not cached
+  at all.
+- **`doctor --network` no longer claims the allowlist passed from a
+  credential-free probe.** A request without an AppID makes WeChat evaluate
+  no allowlist at all, so its answer proved nothing about the account. Such a
+  probe now reports `whitelist_state: "unknown"` and a `warn` check; only a
+  40164 (`blocked`) or a credentialed request (`allowed` / `not_blocked`) is
+  conclusive.
+- **`doctor --network` no longer reports a stale error next to a passed
+  verdict.** When the credentialed probe succeeded, the `errcode`/`errmsg` of
+  the earlier credential-free stage stayed in the output, so a passing
+  diagnosis still carried an error code from the probe that preceded it. The
+  success path clears both fields.
+- **`doctor --network` no longer credits one account's credential to another
+  app_id.** With an explicit `--app-id` that is not the resolved account's
+  AppID, the credentialed probe ran with the account's own secret and
+  reported its result as the verdict for the requested app_id — through that
+  account's egress path, no less. The credentialed probe now only judges the
+  AppID the verdict is about; for another AppID it is skipped and the note
+  says why, so the verdict rests on the AppID probe alone.
+- **Signing one alias out no longer takes another alias's credential with
+  it.** The stored secret is keyed by app_id, so every alias of the same
+  Official Account shares ONE entry. A configuration in which one alias held
+  no credential dropped that shared entry on every save — and the roster
+  order decided whether the account that still needed it lost it. The stored
+  secret is now dropped only when no alias of that app_id holds a credential
+  any more: on save, on sign-out and on purge.
+- **A live holder of the state lock no longer loses it to a competing
+  writer.** The lock marker used to be reclaimed on age alone, so a
+  configuration update that took longer than five seconds — `config.Update`
+  holds the lock across keyring reads and writes, and the macOS keychain can
+  wait for a human authorization for minutes — had its lock taken away. Two
+  writers then saved configurations derived from different snapshots and an
+  account was silently lost. The owner now heartbeats its marker while it
+  works, so the timestamp says "is the owner still there?" instead of "when
+  did it start?". A waiter that gives up leaves the marker's owner alone, a
+  crashed owner is recovered once its marker goes stale, and an owner never
+  removes a lock that was taken over by somebody else.
+
 ## [1.0.12] - 2026-08-26
 
 ### Security

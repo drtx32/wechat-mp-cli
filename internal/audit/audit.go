@@ -126,6 +126,13 @@ var sensitiveFlags = map[string]bool{
 	"confirm": true,
 }
 
+// proxyFlags carry a proxy URL. The URL itself is worth keeping in the audit
+// trail, but it may carry a password, so only the redacted form is recorded.
+var proxyFlags = map[string]bool{
+	"proxy": true,
+	"url":   true,
+}
+
 // sanitizeArgs removes sensitive flag values and returns a clean copy.
 // Handles: --token value, --token=value, -t value, -t=value
 func sanitizeArgs(args []string) []string {
@@ -143,6 +150,11 @@ func sanitizeArgs(args []string) []string {
 				out = append(out, parts[0]+"=***")
 				continue
 			}
+			if proxyFlags[flag] {
+				parts := strings.SplitN(arg, "=", 2)
+				out = append(out, parts[0]+"="+config.RedactProxy(parts[1]))
+				continue
+			}
 		}
 
 		// Check if this is a sensitive flag followed by a value
@@ -151,6 +163,15 @@ func sanitizeArgs(args []string) []string {
 
 		if sensitiveFlags[stripped] {
 			i++ // skip next arg (the value)
+			continue
+		}
+		if proxyFlags[stripped] {
+			// The flag is kept, the URL is recorded in its redacted form.
+			out = append(out, arg)
+			i++
+			if i < len(args) {
+				out = append(out, config.RedactProxy(args[i]))
+			}
 			continue
 		}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/net/proxy"
+
+	"github.com/fatecannotbealtered/wechat-mp-cli/internal/config"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -152,7 +155,14 @@ func newHTTPClient(proxyURL string) (*http.Client, error) {
 	}
 	parsed, err := url.Parse(proxyURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid proxy URL: %w", err)
+		// The parser's error quotes the raw URL, which may carry a
+		// password, so the URL is redacted and only the reason is reported.
+		cause := err
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Err != nil {
+			cause = urlErr.Err
+		}
+		return nil, fmt.Errorf("invalid proxy URL %s: %w", config.RedactProxy(proxyURL), cause)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	switch strings.ToLower(parsed.Scheme) {
@@ -221,6 +231,36 @@ func (c *Client) StableToken(ctx context.Context, appID, appSecret string, force
 		return nil, &APIError{ErrCode: out.ErrCode, ErrMsg: "missing access_token in response"}
 	}
 	return &out, nil
+}
+
+// ProbeAllowlist performs a credential-free request against the token
+// endpoint. It is the connectivity and IP-allowlist probe used by
+// `doctor --network`: the business errcode it produces says whether the
+// caller IP is allowlisted (40164) while the fact that WeChat answered at
+// all proves the network path works.
+//
+// When appID is empty the request is fully anonymous: WeChat has no AppID to
+// evaluate, so the answer says nothing about any account's IP allowlist and
+// can never prove that the allowlist passed. When appID is set, WeChat judges
+// the caller's IP against that AppID's allowlist before it validates the
+// credential, so a 40164 names the address that must be allowlisted.
+//
+// No secret is ever sent, so the probe cannot mint a token or consume quota.
+func (c *Client) ProbeAllowlist(ctx context.Context, appID string) error {
+	values := url.Values{}
+	values.Set("grant_type", "client_credential")
+	if appID != "" {
+		values.Set("appid", appID)
+	}
+	endpoint := c.BaseURL + "/cgi-bin/token?" + values.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.UserAgent)
+	var out map[string]any
+	return c.do(req, &out)
 }
 
 func (c *Client) UploadImage(ctx context.Context, accessToken, imagePath, uploadType string) (*UploadResponse, error) {

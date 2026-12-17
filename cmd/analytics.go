@@ -60,7 +60,7 @@ func addAnalyticsCommand(parent *cobra.Command, name, short, path string) {
 			if err != nil {
 				return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 			}
-			client, err := apiClient(cfg)
+			client, err := apiClientFor(cfg, account)
 			if err != nil {
 				return handleError(err)
 			}

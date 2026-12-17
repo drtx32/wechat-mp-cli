@@ -75,6 +75,12 @@ func TestLoadKeepsPartialEnvAccountForDoctor(t *testing.T) {
 func TestMain(m *testing.M) {
 	// Tests must never touch the real OS keyring.
 	keyring.MockInit()
+	if os.Getenv(lockHelperEnv) != "" {
+		// A lock helper re-executes this binary. It must keep the HOME it
+		// inherited, so the helper and the test that started it work on the
+		// same lock file.
+		os.Exit(m.Run())
+	}
 	dir, err := os.MkdirTemp("", "wechat-mp-cli-config-test-*")
 	if err != nil {
 		panic(err)

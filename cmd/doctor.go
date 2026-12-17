@@ -39,6 +39,12 @@ var doctorCmd = readCommand(&cobra.Command{
 				Fix:     releaseReadinessCheckFix(),
 			},
 		}
+		var network *networkDiagnostics
+		if doctorNetworkFlags.network {
+			check, diag := checkNetwork(cfg)
+			network = diag
+			checks = append(checks, check)
+		}
 		blocking := false
 		for _, check := range checks {
 			if check.Status == "fail" {
@@ -64,11 +70,13 @@ var doctorCmd = readCommand(&cobra.Command{
 			"config_path": config.FilePath(),
 			"checks":      checks,
 			"notices":     notices,
+			"network":     network,
 		})
 	},
 }, "doctor")
 
 func init() {
+	initNetworkFlags(doctorCmd)
 	rootCmd.AddCommand(doctorCmd)
 }
 
@@ -173,5 +181,7 @@ func checkAPIProxy(cfg *config.Config) doctorCheck {
 	if err := validateProxyURL(cfg.APIProxy); err != nil {
 		return doctorCheck{Name: "api_proxy", Status: "fail", Message: err.Error()}
 	}
-	return doctorCheck{Name: "api_proxy", Status: "pass", Message: cfg.APIProxy}
+	// The proxy URL may carry a password, and the check message is printed
+	// to stdout, so it is redacted.
+	return doctorCheck{Name: "api_proxy", Status: "pass", Message: config.RedactProxy(cfg.APIProxy)}
 }

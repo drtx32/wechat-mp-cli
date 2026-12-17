@@ -26,7 +26,7 @@ var menuGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -77,7 +77,7 @@ var menuSetCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -106,7 +106,7 @@ var menuDeleteCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -157,7 +157,7 @@ var menuAddConditionalCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}

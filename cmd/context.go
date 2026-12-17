@@ -32,10 +32,13 @@ var contextCmd = readCommand(&cobra.Command{
 			"config": map[string]any{
 				"path":            config.FilePath(),
 				"api_base":        cfg.APIBase,
-				"api_proxy":       cfg.APIProxy,
+				"api_proxy":       config.RedactProxy(cfg.APIProxy),
 				"api_proxy_set":   cfg.APIProxy != "",
 				"default_account": cfg.DefaultAccount,
-				"accounts":        config.PublicAccounts(cfg),
+				// The active secret-storage backend, so a pinned or degraded
+				// backend is visible to the operator (SEC-SPEC §4).
+				"secret_storage_mode": config.SecretStorageMode(),
+				"accounts":            config.PublicAccounts(cfg),
 			},
 			"next_steps": []string{
 				"Run wechat-mp-cli doctor --compact before write commands.",

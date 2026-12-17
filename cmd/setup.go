@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -24,6 +25,7 @@ var accountAdd = struct {
 	appID       string
 	secret      string
 	secretEnv   string
+	proxy       string
 	makeDefault bool
 }{}
 
@@ -39,6 +41,15 @@ var accountAddCmd = writeCommand(&cobra.Command{
 			"secret_set":   secret != "",
 			"make_default": accountAdd.makeDefault,
 		}
+		// The preview is what the dry-run prints; the confirm token is bound
+		// to the payload. A proxy URL may carry a password, so the preview
+		// shows the redacted form while the binding keeps the exact value.
+		preview := map[string]any{
+			"alias":        accountAdd.alias,
+			"app_id":       accountAdd.appID,
+			"secret_set":   secret != "",
+			"make_default": accountAdd.makeDefault,
+		}
 		if err := required(accountAdd.alias, "--alias"); err != nil {
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 		}
@@ -48,30 +59,54 @@ var accountAddCmd = writeCommand(&cobra.Command{
 		if err := required(secret, "--secret or --secret-env"); err != nil {
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 		}
-		ok, err := confirmWrite("setup.account.add", payload, payload)
+		proxy := strings.TrimSpace(accountAdd.proxy)
+		if proxy != "" {
+			if err := validateProxyURL(proxy); err != nil {
+				return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
+			}
+			payload["proxy"] = proxy
+			preview["proxy"] = config.RedactProxy(proxy)
+		}
+		ok, err := confirmWrite("setup.account.add", payload, preview)
 		if err != nil || !ok {
 			return err
 		}
-		cfg, err := loadConfig()
+		var saved *config.Config
+		var validationErr error
+		// The load/mutate/save cycle runs under the configuration lock so a
+		// concurrent change cannot be overwritten.
+		err = config.Update(func(cfg *config.Config) error {
+			// An account keeps its own proxy override unless a new one is
+			// given, so adding a credential never silently changes its
+			// egress path.
+			if !cmd.Flags().Changed("proxy") {
+				if existing, ok := config.FindAccount(cfg, accountAdd.alias); ok {
+					proxy = existing.Proxy
+				}
+			}
+			if validationErr = config.AddOrUpdateAccount(cfg, config.Account{
+				Alias:     accountAdd.alias,
+				AppID:     accountAdd.appID,
+				AppSecret: secret,
+				Source:    "config",
+				Proxy:     proxy,
+			}, accountAdd.makeDefault); validationErr != nil {
+				return validationErr
+			}
+			saved = cfg
+			return nil
+		})
+		if validationErr != nil {
+			return fail(ExitBadArgs, "E_VALIDATION", validationErr.Error(), false)
+		}
 		if err != nil {
-			return handleError(err)
-		}
-		if err := config.AddOrUpdateAccount(cfg, config.Account{
-			Alias:     accountAdd.alias,
-			AppID:     accountAdd.appID,
-			AppSecret: secret,
-			Source:    "config",
-		}, accountAdd.makeDefault); err != nil {
-			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
-		}
-		if err := config.Save(cfg); err != nil {
 			return handleError(err)
 		}
 		return printData(map[string]any{
 			"saved":           true,
 			"config_path":     config.FilePath(),
-			"default_account": cfg.DefaultAccount,
-			"accounts":        config.PublicAccounts(cfg),
+			"default_account": saved.DefaultAccount,
+			"accounts":        config.PublicAccounts(saved),
 		})
 	},
 }, "medium", "Writes encrypted app credentials into the local configuration file.")
@@ -107,17 +142,22 @@ var accountDefaultCmd = writeCommand(&cobra.Command{
 		if err != nil || !ok {
 			return err
 		}
-		cfg, err := loadConfig()
+		var saved *config.Config
+		var notFound error
+		err = config.Update(func(cfg *config.Config) error {
+			if notFound = config.SetDefault(cfg, accountDefaultAlias); notFound != nil {
+				return notFound
+			}
+			saved = cfg
+			return nil
+		})
+		if notFound != nil {
+			return fail(ExitNotFound, "E_NOT_FOUND", notFound.Error(), false)
+		}
 		if err != nil {
 			return handleError(err)
 		}
-		if err := config.SetDefault(cfg, accountDefaultAlias); err != nil {
-			return fail(ExitNotFound, "E_NOT_FOUND", err.Error(), false)
-		}
-		if err := config.Save(cfg); err != nil {
-			return handleError(err)
-		}
-		return printData(map[string]any{"default_account": cfg.DefaultAccount})
+		return printData(map[string]any{"default_account": saved.DefaultAccount})
 	},
 }, "medium", "Changes which configured WeChat account subsequent commands use by default.")
 
@@ -136,20 +176,23 @@ var accountRemoveCmd = writeCommand(&cobra.Command{
 		if err != nil || !ok {
 			return err
 		}
-		cfg, err := loadConfig()
-		if err != nil {
-			return handleError(err)
-		}
-		if !config.RemoveAccount(cfg, accountRemoveAlias) {
-			return fail(ExitNotFound, "E_NOT_FOUND", "account not found", false)
-		}
-		if err := config.Save(cfg); err != nil {
+		var saved *config.Config
+		if err := config.Update(func(cfg *config.Config) error {
+			if !config.RemoveAccount(cfg, accountRemoveAlias) {
+				return errAccountNotFound
+			}
+			saved = cfg
+			return nil
+		}); err != nil {
+			if errors.Is(err, errAccountNotFound) {
+				return fail(ExitNotFound, "E_NOT_FOUND", "account not found", false)
+			}
 			return handleError(err)
 		}
 		return printData(map[string]any{
 			"removed":         true,
-			"default_account": cfg.DefaultAccount,
-			"accounts":        config.PublicAccounts(cfg),
+			"default_account": saved.DefaultAccount,
+			"accounts":        config.PublicAccounts(saved),
 		})
 	},
 }, "medium", "Deletes local encrypted credentials for one configured account.")
@@ -165,7 +208,7 @@ var accountTestCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -177,6 +220,7 @@ var accountTestCmd = readCommand(&cobra.Command{
 			"account":    account.Alias,
 			"app_id":     account.AppID,
 			"api_base":   cfg.APIBase,
+			"api_proxy":  config.RedactProxy(config.ProxyFor(cfg, account)),
 			"token_ok":   strings.TrimSpace(token.AccessToken) != "",
 			"expires_in": token.ExpiresIn,
 		})
@@ -199,22 +243,25 @@ var proxySetCmd = writeCommand(&cobra.Command{
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 		}
 		payload := map[string]any{"api_proxy": proxySetURL}
-		ok, err := confirmWrite("setup.proxy.set", payload, payload)
+		// The preview shows the redacted URL: a proxy URL may carry a
+		// password, and the dry-run preview is printed to stdout.
+		preview := map[string]any{"api_proxy": config.RedactProxy(proxySetURL)}
+		ok, err := confirmWrite("setup.proxy.set", payload, preview)
 		if err != nil || !ok {
 			return err
 		}
-		cfg, err := loadConfig()
-		if err != nil {
-			return handleError(err)
-		}
-		cfg.APIProxy = strings.TrimSpace(proxySetURL)
-		if err := config.Save(cfg); err != nil {
+		var saved *config.Config
+		if err := config.Update(func(cfg *config.Config) error {
+			cfg.APIProxy = strings.TrimSpace(proxySetURL)
+			saved = cfg
+			return nil
+		}); err != nil {
 			return handleError(err)
 		}
 		return printData(map[string]any{
 			"saved":       true,
-			"api_proxy":   cfg.APIProxy,
-			"api_base":    cfg.APIBase,
+			"api_proxy":   config.RedactProxy(saved.APIProxy),
+			"api_base":    saved.APIBase,
 			"config_path": config.FilePath(),
 		})
 	},
@@ -230,12 +277,10 @@ var proxyClearCmd = writeCommand(&cobra.Command{
 		if err != nil || !ok {
 			return err
 		}
-		cfg, err := loadConfig()
-		if err != nil {
-			return handleError(err)
-		}
-		cfg.APIProxy = ""
-		if err := config.Save(cfg); err != nil {
+		if err := config.Update(func(cfg *config.Config) error {
+			cfg.APIProxy = ""
+			return nil
+		}); err != nil {
 			return handleError(err)
 		}
 		return printData(map[string]any{"saved": true, "api_proxy": ""})
@@ -251,10 +296,21 @@ var proxyStatusCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
+		overrides := []map[string]any{}
+		for _, account := range cfg.Accounts {
+			if account.Proxy == "" {
+				continue
+			}
+			overrides = append(overrides, map[string]any{
+				"alias": account.Alias,
+				"proxy": config.RedactProxy(account.Proxy),
+			})
+		}
 		return printData(map[string]any{
-			"api_base":  cfg.APIBase,
-			"api_proxy": cfg.APIProxy,
-			"enabled":   strings.TrimSpace(cfg.APIProxy) != "",
+			"api_base":          cfg.APIBase,
+			"api_proxy":         config.RedactProxy(cfg.APIProxy),
+			"enabled":           strings.TrimSpace(cfg.APIProxy) != "",
+			"account_overrides": overrides,
 			"examples": []string{
 				"ssh -N -D 127.0.0.1:1080 user@server.example.com",
 				"WECHAT_MP_CLI_API_PROXY=socks5://127.0.0.1:1080 wechat-mp-cli setup account test",
@@ -268,6 +324,7 @@ func init() {
 	accountAddCmd.Flags().StringVar(&accountAdd.appID, "app-id", "", "WeChat Official Account AppID")
 	accountAddCmd.Flags().StringVar(&accountAdd.secret, "secret", "", "WeChat Official Account AppSecret")
 	accountAddCmd.Flags().StringVar(&accountAdd.secretEnv, "secret-env", "", "Environment variable that contains the AppSecret")
+	accountAddCmd.Flags().StringVar(&accountAdd.proxy, "proxy", "", "Per-account API proxy override for this account")
 	accountAddCmd.Flags().BoolVar(&accountAdd.makeDefault, "default", false, "Make this account the default")
 
 	accountDefaultCmd.Flags().StringVar(&accountDefaultAlias, "alias", "", "Account alias to make default")
@@ -289,7 +346,13 @@ func validateProxyURL(value string) error {
 	}
 	parsed, err := url.Parse(value)
 	if err != nil {
-		return err
+		// The parser's error quotes the URL, which may carry a password, so
+		// only the reason is reported.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return fmt.Errorf("the proxy URL is invalid: %w", urlErr.Err)
+		}
+		return fmt.Errorf("the proxy URL is invalid: %w", err)
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "http", "https", "socks5", "socks5h":

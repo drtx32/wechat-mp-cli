@@ -13,6 +13,59 @@ Account API** (`https://api.weixin.qq.com`).
   asserted. The one real write was a temporary material upload, which WeChat
   auto-expires in 3 days — no cleanup required.
 
+## Guided sign-in and IP-allowlist diagnostics — mock-verified, live pending
+
+New surface: `auth login` / `auth list` / `auth status` / `auth switch` /
+`auth logout`, `doctor --network`, and the per-account proxy override.
+
+**No live run was performed for this round.** The sign-in flow needs a real
+AppID/AppSecret pair and a real 40164 rejection to exercise, and the issue
+that tracks this work assigns the real-account acceptance to the owner (a
+Mac session with real credentials) — it was explicitly out of scope for the
+implementing agent, which is forbidden from touching real credentials.
+
+Verification was therefore done **offline against the built binary** and
+against a **mock upstream**, with synthetic credentials only. Aggregate
+pass/fail only — no AppID, AppSecret, token, or source IP is recorded here.
+
+| Contract point | Result | Method |
+|---|---|---|
+| `auth login` — non-interactive, no prompt, no browser | PASS | e2e `TestAuthLoginWithoutATerminalNeverPrompts`: no terminal ⇒ no prompt, no browser, `E_CONFIRMATION_REQUIRED` naming `--dry-run`/`--alias`; `TestAuthLoginWithoutCredentialsIsAUsageError`: missing flags ⇒ `E_USAGE`, exit 2. |
+| `auth login` — fresh token request, not the cached one | PASS | cmd unit test `TestVerifyCredentialUsesAFreshToken`: exactly one upstream request, the cached token is never read. |
+| `auth login` — credential verified, then saved by `--confirm` | PASS | e2e `TestAuthLoginVerifiesAndSaves`: dry-run returns a confirm token, the confirm step persists the credential, the roster shows it, and the AppSecret appears in neither stdout nor stderr. |
+| 40164 — valid observed IP | PASS | e2e `TestAuthLoginReportsTheObservedIPOn40164`: `E_FORBIDDEN`, exit 4, `details.observed_source_ip` = the address WeChat named, `details.console_url` + `details.remediation` present, not retryable. |
+| 40164 — missing IP | PASS | cmd unit test `TestParseObservedIP/missing_address`: no address is reported. |
+| 40164 — malformed IP | PASS | e2e `TestAuthLoginReportsNoIPWhenWeChatDoesNotNameOne`: `observed_source_ip` is null with an explanatory note — a malformed address is never forwarded to the user. |
+| 40164 — retry after the allowlist update, and a changed IP | PASS | cmd unit tests `TestVerifyCredentialRetriesAfterTheAllowlistUpdate` and `TestVerifyCredentialReportsAChangedObservedIP`: the flow retries and reports the new address ("changed from … to …"). |
+| 40164 — cancel | PASS | cmd unit test `TestVerifyCredentialCancelsCleanly`: a closed input ⇒ `E_INTERRUPTED`, nothing saved. |
+| Existing-account preservation on failure | PASS | e2e `TestAuthLoginReportsTheObservedIPOn40164`: the previous credential of the alias survives the failed sign-in. |
+| Invalid credentials | PASS | e2e `TestAuthLoginReportsInvalidCredentials`: `E_AUTH`, exit 4. |
+| Timeout | PASS | e2e `TestAuthLoginTimesOut`: `E_TIMEOUT`, exit 8, retryable. |
+| Secret redaction | PASS | e2e + cmd unit tests: the AppSecret never appears in stdout, stderr, the dry-run preview, the error envelope, the audit log, or the confirm-token payload; the pending record stores it machine-bound encrypted. |
+| Same proxy path as business calls | PASS | e2e `TestAuthLoginUsesTheSameProxyPath`: the verification request goes through the configured proxy; cmd unit test `TestProxyForPrefersTheAccountOverride`: a per-account override wins over the global proxy. |
+| `doctor --network` | PASS | e2e `TestDoctorNetworkReportsTheAllowlistState` / `TestDoctorNetworkReportsNotBlockedWhenTheAPIAnswers` / `TestDoctorNetworkReportsUnknownWithoutCredentials` / `TestDoctorNetworkProvesTheAllowlistWithCredentials` / `TestDoctorNetworkSeparatesThePublicLookup`: blocked vs reachable, the observed address, the console URL, the remediation, the optional public-address lookup reported separately, and the graded verdict (`unknown` without credentials, `allowed` only from a credentialed request). |
+| Secret redaction — proxy password | PASS | e2e `TestAccountRosterNeverPrintsTheProxyPassword` + config unit test `TestPublicAccountsNeverCarriesTheProxyPassword`: a proxy URL of the form `http://user:password@host` never reaches stdout, not in the roster, not in the dry-run preview, not in `context`. |
+| Secret redaction — staged access token | PASS | config unit test `TestPendingLoginKeepsTheAccessTokenEncrypted`: `pending-login.json` carries the verification token encrypted (`access_token_enc`), never in clear text. |
+| Secret at rest — proxy password | PASS | config unit tests `TestProxyPasswordIsEncryptedAtRest` / `TestProxyWithoutAPasswordIsStoredAsIs` / `TestSaveMigratesALegacyPlaintextProxy` / `TestPendingLoginKeepsTheProxyPasswordEncrypted` + e2e `TestConfigOnDiskHoldsNoSecret`: the password is stored encrypted next to the URL (`proxy_password_enc`), the scheme, host, port and username stay readable, a proxy without a password is stored as it is, and a legacy plaintext entry keeps working until the next save migrates it. |
+| Secret storage backend switch | PASS | config unit tests `TestSecretStorageModeIsReadFromTheEnvironment` / `TestEncryptedFileModeNeverTouchesTheKeyring` / `TestEncryptedFileModeDoesNotBlockOnAnUnresponsiveKeyring` / `TestKeyringModeRequiresTheKeyring` + e2e `TestConfigOnDiskHoldsNoSecret`: `WECHAT_MP_CLI_SECRET_STORAGE=encrypted-file` keeps the OS keyring out of the picture entirely — the macOS keychain backend shells out to `/usr/bin/security` and blocks forever when HOME has no login keychain — while `keyring` turns a keyring refusal into an error instead of a silent fallback. |
+| Secret redaction — proxy password in the audit trail and in errors | PASS | audit unit test `TestSanitizeArgsRedactsProxyPasswords` + mpapi unit test `TestNewWithProxyRedactsThePasswordInAnInvalidURL`: the proxy URL is recorded in its redacted form in the audit log, and the URL parser's error no longer quotes the raw URL. |
+| Doctor verdict — no stale error | PASS | cmd unit test `TestDoctorNetworkClearsTheStaleErrorOnACredentialedSuccess` + e2e `TestDoctorNetworkClearsTheStaleErrorOnACredentialedSuccess`: a successful credentialed probe clears the `errcode`/`errmsg` of the preceding credential-free probe, so a passed verdict never carries an error code. |
+| Doctor verdict — one account's credential is not credited to another app_id | PASS | cmd unit test `TestDoctorNetworkDoesNotCreditAnotherAccountsCredential` (the account's proxy records the requests: no credentialed request for the other app_id) + e2e `TestDoctorNetworkDoesNotCreditAnotherAccountsCredential` + positive control `TestDoctorNetworkStillVerifiesTheAccountWithItsOwnAppID`: with an `--app-id` that is not the account's own, the credentialed probe is skipped and the verdict rests on the AppID probe alone. |
+| Shared secret of one app_id survives another alias's sign-out | PASS | config unit tests `TestSaveKeepsTheSharedSecretWhenAnotherAliasHoldsIt` / `TestSignInKeepsTheSharedSecretOfAnotherAlias` / `TestLogoutKeepsTheSharedSecretOfAnotherAlias` / `TestRemoveKeepsTheSharedSecretOfAnotherAlias` (both roster orders) + the controls `TestLogoutDropsTheSecretWhenNoAliasHoldsIt` / `TestRemoveDropsTheSecretWhenNoAliasHoldsIt`: the stored secret is keyed by app_id and shared by every alias of that account, so it is dropped only when no alias holds it any more. |
+| State lock — a live holder keeps it | PASS | config cross-process test `TestLockIsNotTakenFromALiveHolder` (a helper process holds the lock for 7s, longer than a waiter's whole budget): the competing writer times out and the holder's marker is left untouched. Fails on the previous implementation with "the lock was taken from a live holder". |
+| State lock — a crashed holder is recovered | PASS | config cross-process test `TestLockIsRecoveredAfterACrashedHolder` (the helper dies without releasing): the abandoned marker is broken once it goes stale and the next writer proceeds. |
+| State lock — competing writers serialize | PASS | config cross-process test `TestLockSerializesCompetingWriters` (four helper processes): the critical sections never overlap. |
+| State lock — an owner never removes somebody else's lock | PASS | config cross-process test `TestReleaseDoesNotRemoveAnotherOwnersLock`: the marker is replaced by another owner while the holder is inside its critical section, and the holder's exit leaves the new owner's lock in place. Fails on the previous implementation. |
+| Token lifetime | PASS | cmd unit tests `TestConfirmCachesTheTokenWithItsOriginalDeadline` / `TestConfirmDoesNotCacheAnExpiredToken` / `TestConfirmIgnoresATokenWithoutADeadline` + config unit test `TestPendingLoginKeepsTheAbsoluteTokenExpiry`: confirming later never extends the token beyond the deadline WeChat granted. |
+| Browser-open failure, clipboard offer | PASS | cmd unit tests `TestGuideConsoleFallsBackWhenTheBrowserCannotOpen` / `TestGuideConsoleNeverOpensWithoutConsent` / `TestGuideConsoleSkipsTheBrowserWhenDisabled`: the browser is never opened without an explicit yes, and a failure only prints the URL. |
+| Concurrent writes | PASS | config unit test `TestConcurrentSavesKeepEveryAccount` (race detector): the load/mutate/save cycle is serialized, so no account is dropped. |
+
+**Live acceptance is still owed** for the guided sign-in on a real account
+(the successful path, and the manual allowlist update followed by a successful
+retry). Until that is recorded here, the sign-in surface should be read as
+mock-verified only — the same honest classification the batch round below
+carries.
+
 ## 2026-06-14 — v1.0.2 new commands (live)
 
 Verified against the same test account (aggregate only):

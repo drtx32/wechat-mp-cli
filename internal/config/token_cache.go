@@ -55,53 +55,57 @@ func LoadCachedToken(appID string) (*CachedToken, bool) {
 	return &CachedToken{AccessToken: token, ExpiresAt: entry.ExpiresAt}, true
 }
 
-// SaveCachedToken stores the token for appID (file mode 0600).
+// SaveCachedToken stores the token for appID (file mode 0600). The
+// read-modify-write cycle runs under the token-cache lock and the file is
+// replaced atomically, so two concurrent processes cannot lose each other's
+// token entries.
 func SaveCachedToken(appID, token string, expiresAt time.Time) error {
-	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return fmt.Errorf("creating config dir: %w", err)
-	}
-	disk := diskTokenCache{Tokens: map[string]diskCachedToken{}}
-	if data, err := os.ReadFile(tokenCachePath()); err == nil {
-		_ = json.Unmarshal(data, &disk)
-		if disk.Tokens == nil {
-			disk.Tokens = map[string]diskCachedToken{}
+	return withFileLock(tokenLockFile, func() error {
+		disk := diskTokenCache{Tokens: map[string]diskCachedToken{}}
+		if data, err := os.ReadFile(tokenCachePath()); err == nil {
+			_ = json.Unmarshal(data, &disk)
+			if disk.Tokens == nil {
+				disk.Tokens = map[string]diskCachedToken{}
+			}
 		}
-	}
-	tokenEnc, err := encrypt(token)
-	if err != nil {
-		return fmt.Errorf("encrypting token: %w", err)
-	}
-	disk.Tokens[appID] = diskCachedToken{TokenEnc: tokenEnc, ExpiresAt: expiresAt.UTC()}
-	data, err := json.MarshalIndent(disk, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encoding token cache: %w", err)
-	}
-	if err := os.WriteFile(tokenCachePath(), data, 0o600); err != nil {
-		return fmt.Errorf("writing token cache: %w", err)
-	}
-	return nil
+		tokenEnc, err := encrypt(token)
+		if err != nil {
+			return fmt.Errorf("encrypting token: %w", err)
+		}
+		disk.Tokens[appID] = diskCachedToken{TokenEnc: tokenEnc, ExpiresAt: expiresAt.UTC()}
+		data, err := json.MarshalIndent(disk, "", "  ")
+		if err != nil {
+			return fmt.Errorf("encoding token cache: %w", err)
+		}
+		if err := writeFileAtomic(tokenCachePath(), data, 0o600); err != nil {
+			return fmt.Errorf("writing token cache: %w", err)
+		}
+		return nil
+	})
 }
 
 // ClearCachedToken drops the cache entry for appID (account removal/logout).
 func ClearCachedToken(appID string) error {
-	data, err := os.ReadFile(tokenCachePath())
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+	return withFileLock(tokenLockFile, func() error {
+		data, err := os.ReadFile(tokenCachePath())
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		var disk diskTokenCache
+		if err := json.Unmarshal(data, &disk); err != nil {
 			return nil
 		}
-		return err
-	}
-	var disk diskTokenCache
-	if err := json.Unmarshal(data, &disk); err != nil {
-		return nil
-	}
-	if _, ok := disk.Tokens[appID]; !ok {
-		return nil
-	}
-	delete(disk.Tokens, appID)
-	out, err := json.MarshalIndent(disk, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(tokenCachePath(), out, 0o600)
+		if _, ok := disk.Tokens[appID]; !ok {
+			return nil
+		}
+		delete(disk.Tokens, appID)
+		out, err := json.MarshalIndent(disk, "", "  ")
+		if err != nil {
+			return err
+		}
+		return writeFileAtomic(tokenCachePath(), out, 0o600)
+	})
 }
