@@ -92,7 +92,7 @@ var draftCreateCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -199,7 +199,7 @@ var draftUpdateCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -258,7 +258,7 @@ var draftCountCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -287,7 +287,7 @@ var draftListCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -317,7 +317,7 @@ var draftGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -352,7 +352,7 @@ var draftDeleteCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -384,7 +384,7 @@ var draftSwitchStatusCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -421,7 +421,7 @@ var draftSwitchEnableCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}

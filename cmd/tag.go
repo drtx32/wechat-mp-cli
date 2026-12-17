@@ -26,7 +26,7 @@ var tagGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -67,7 +67,7 @@ var tagCreateCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -112,7 +112,7 @@ var tagUpdateCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -152,7 +152,7 @@ var tagDeleteCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -184,7 +184,7 @@ var tagMembersCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -294,7 +294,7 @@ func runTagBatch(operation, apiName, accountAlias string, tagID int, openIDs []s
 	if err != nil {
 		return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 	}
-	client, err := apiClient(cfg)
+	client, err := apiClientFor(cfg, account)
 	if err != nil {
 		return handleError(err)
 	}

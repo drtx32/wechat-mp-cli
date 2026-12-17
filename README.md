@@ -79,6 +79,86 @@ wechat-mp-cli setup account add --alias prod --app-id wx123 --secret-env WECHAT_
 wechat-mp-cli setup account add --alias prod --app-id wx123 --secret-env WECHAT_SECRET --default --confirm <confirm_token> --compact
 ```
 
+## Signing In
+
+`wechat-mp-cli auth login` is the guided onboarding. It behaves like
+`gh auth login`, but for a credential you copy out of the WeChat console —
+WeChat has no OAuth or device-code flow, and the CLI does not pretend
+otherwise.
+
+```bash
+wechat-mp-cli auth login --dry-run --compact     # guide + verify
+wechat-mp-cli auth login --confirm <confirm_token> --compact   # save
+```
+
+In a terminal it walks through the console (我的业务与服务 → 公众号 → 基本配置),
+asks for the AppID and the AppSecret (the secret input is hidden), verifies
+them with a fresh token request over the same proxy the business commands use,
+and stores the credential in the OS keyring. Without a terminal it never
+prompts and never opens a browser — pass `--alias`, `--app-id` and
+`--secret-env` instead:
+
+```bash
+export WECHAT_SECRET=...
+wechat-mp-cli auth login --alias prod --app-id wx123 --secret-env WECHAT_SECRET --dry-run --compact
+wechat-mp-cli auth login --alias prod --app-id wx123 --secret-env WECHAT_SECRET --confirm <confirm_token> --compact
+```
+
+Signing in never repoints the default account. Pass `--default` to promote the
+account, or change it explicitly with `auth switch`.
+
+The roster:
+
+```bash
+wechat-mp-cli auth list --compact            # configured accounts
+wechat-mp-cli auth status --compact          # sign-in state of the default account
+wechat-mp-cli auth status --all --compact    # sign-in state of every account
+wechat-mp-cli auth switch --alias prod --dry-run --compact
+wechat-mp-cli auth logout --alias prod --dry-run --compact
+```
+
+`auth logout` forgets the stored credential and the cached token; the alias
+stays in the roster. Add `--purge` to drop the account entry as well.
+
+## IP Allowlist Diagnostics
+
+WeChat only serves requests from allowlisted addresses. When it rejects the
+caller with error **40164**, the CLI reports the address **WeChat observed**
+for that request (never a generic "what is my IP" lookup), tells you to add it
+under 我的业务与服务 → 公众号 → IP 白名单 in the console, offers to copy it to
+the clipboard, and retries once you confirm the update:
+
+```
+WeChat rejected the call because this IP is not in the API allowlist:
+    203.0.113.45
+```
+
+The same information is available without signing in:
+
+```bash
+wechat-mp-cli doctor --network --compact
+```
+
+`doctor --network` reports `whitelist_state`, `observed_source_ip`,
+`console_url` and the remediation. The optional `--public-ip` lookup is a
+*different* question from the WeChat-observed address and is reported
+separately, under `public_ip` — it is never a substitute for it.
+
+When the caller IP is blocked on every request, route the traffic through an
+allowlisted egress instead:
+
+```bash
+wechat-mp-cli remote ssh-command --host server.example.com --user deploy --local-port 1080 --compact
+ssh -N -D 127.0.0.1:1080 deploy@server.example.com
+wechat-mp-cli setup proxy set --url socks5://127.0.0.1:1080 --dry-run --compact
+```
+
+A per-account proxy keeps two accounts on separate egress paths:
+
+```bash
+wechat-mp-cli setup account add --alias prod --app-id wx123 --secret-env WECHAT_SECRET --proxy socks5://127.0.0.1:1080 --dry-run --compact
+```
+
 ## Core Workflow
 
 ```bash
@@ -127,7 +207,8 @@ wechat-mp-cli setup proxy set --url socks5://127.0.0.1:1080 --dry-run --compact
 
 | Area | Commands |
 | --- | --- |
-| Self-description | `context`, `doctor`, `reference`, `changelog`, `update --check` |
+| Self-description | `context`, `doctor`, `doctor --network`, `reference`, `changelog`, `update --check` |
+| Sign-in | `auth login/list/status/switch/logout` |
 | Account setup | `setup account add/list/default/remove/test` |
 | API proxy | `setup proxy status/set/clear`, `remote ssh-command` |
 | Token | `token status/refresh` |

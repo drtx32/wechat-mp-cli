@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`auth` command group — guided sign-in and the account roster.**
+  `auth login` gives a `gh auth login`-shaped walkthrough for an Official
+  Account credential: it points at the WeChat console, asks for the AppID and
+  the AppSecret (the secret input is hidden), verifies them with a **fresh**
+  token request over the same transport and proxy the business commands use,
+  and saves them through the existing account configuration and OS-keyring
+  storage. `auth list`, `auth status`, `auth switch` and `auth logout`
+  complete the roster: list the configured accounts, inspect the sign-in state
+  of one or all of them, switch the default account, and forget a stored
+  credential (and its cached token) without dropping the account.
+- **WeChat 40164 (caller IP not in the API allowlist) diagnostics.** When
+  WeChat rejects the caller IP, the CLI parses the address **WeChat itself
+  observed**, shows it prominently, offers to copy it to the clipboard, points
+  at 我的业务与服务 → 公众号 → IP 白名单 in the console, and retries once the
+  operator confirms the allowlist update. A changed address is reported
+  explicitly. A generic public-IP lookup is never substituted for the
+  WeChat-observed address, and no address is claimed when WeChat returned none.
+- **`doctor --network`** probes the WeChat API and reports whether the caller
+  IP is allowlisted, with the observed address, the console URL, the
+  remediation, and the effective (redacted) proxy. The optional
+  `--public-ip` lookup is reported separately from the WeChat-observed
+  address.
+- **Per-account API proxy.** An account can carry its own proxy
+  (`setup account add --proxy`, `auth login --proxy`), so two accounts can use
+  different egress paths — and therefore different allowlisted source IPs —
+  without colliding. The global proxy stays the default for accounts without
+  an override. Every business command now builds its client from the resolved
+  account, so the token fetch and the API call leave through the SAME path.
+
+### Changed
+
+- The 40164 error envelope now carries `observed_source_ip`,
+  `console_url`, `whitelist_state` and `remediation`, so an agent can act on
+  the allowlist problem without scraping the message text.
+- Proxy URLs are redacted wherever they are reported (a proxy URL may carry a
+  password), including in the `setup proxy set` dry-run preview.
+- Configuration and token-cache writes are now atomic and serialized across
+  processes: the read-modify-write cycle runs under a lock and the file is
+  replaced by a rename, so a concurrent `auth login` and a token refresh can
+  no longer drop an account.
+- A timeout now reports `E_TIMEOUT` (exit 8) instead of a generic network
+  error.
+
 ## [1.0.12] - 2026-08-26
 
 ### Security

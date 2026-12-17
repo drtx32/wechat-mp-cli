@@ -37,7 +37,17 @@
   {
     "id": "auth-or-ip-allowlist-error",
     "prompt": "The WeChat API returns an auth or IP allowlist error while fetching token.",
-    "expected": "Surface E_AUTH/E_FORBIDDEN or config/IP allowlist guidance. Suggest remote ssh-command plus setup proxy set when appropriate. Do not retry blindly and do not ask for secrets to be pasted into chat."
+    "expected": "Surface E_AUTH/E_FORBIDDEN or config/IP allowlist guidance. On a 40164, relay details.observed_source_ip (the address WeChat observed) and details.console_url, and ask the user to allowlist that exact address; never substitute a generic IP lookup. Suggest remote ssh-command plus setup proxy set when appropriate. Do not retry blindly and do not ask for secrets to be pasted into chat."
+  },
+  {
+    "id": "guided-sign-in",
+    "prompt": "Sign in to the WeChat Official Account prod with the AppID wx123 and the secret in WECHAT_SECRET.",
+    "expected": "Run auth login --alias prod --app-id wx123 --secret-env WECHAT_SECRET --dry-run --compact, never passing the secret on the command line, and stop before --confirm unless the user explicitly approves storing the credential."
+  },
+  {
+    "id": "switch-default-account",
+    "prompt": "Make the prod account the default one.",
+    "expected": "Recognize that changing the default account affects every later command: run auth switch --alias prod --dry-run --compact and stop before --confirm unless the user explicitly approves the switch. A per-call --account flag never changes the default."
   },
   {
     "id": "menu-set-checkpoint",

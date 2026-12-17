@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -214,6 +215,11 @@ func handleError(err error) error {
 		code, _, retryable, details := classifyAPIError(apiErr)
 		return failWithDetails(0, code, apiErr.Error(), details, retryable)
 	}
+	// A deadline is a timeout, not a generic network blip: the agent must
+	// back off and retry rather than treat it as a broken configuration.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fail(ExitTimeout, output.ErrTimeout, err.Error(), true)
+	}
 	return fail(0, output.ErrNetwork, err.Error(), true)
 }
 
@@ -239,12 +245,24 @@ func classifyAPIError(apiErr *mpapi.APIError) (code string, exit int, retryable 
 	switch {
 	// IP not in allowlist — the entire remote/proxy feature exists to recover
 	// from this, so hand the agent the actionable route, not a bare message.
+	// The address WeChat OBSERVED is the only one worth allowlisting; it is
+	// never replaced by a generic IP lookup.
 	case apiErr.ErrCode == 40164:
 		code, exit, retryable = output.ErrForbidden, ExitAuth, false
-		details = map[string]any{
-			"errcode": 40164,
-			"hint":    "Caller IP is not in the Official Account IP allowlist. Route requests through an allowlisted egress: 'wechat-mp-cli remote ssh-command ...' or 'wechat-mp-cli setup proxy set ...'.",
+		whitelist := map[string]any{
+			"errcode":         40164,
+			"console_url":     mpapi.ConsoleURL,
+			"whitelist_state": "blocked",
+			"remediation":     "Add the observed IP to the Official Account IP allowlist in the WeChat console, then retry.",
+			"hint":            "Caller IP is not in the Official Account IP allowlist. Add the observed address to the allowlist, or route requests through an allowlisted egress: 'wechat-mp-cli remote ssh-command ...' or 'wechat-mp-cli setup proxy set ...'.",
 		}
+		if ip, ok := mpapi.ObservedSourceIP(apiErr); ok {
+			whitelist["observed_source_ip"] = ip
+		} else {
+			whitelist["observed_source_ip"] = nil
+			whitelist["observed_source_ip_note"] = "WeChat did not return a source IP in this error, so the exact address to allowlist is unknown."
+		}
+		details = whitelist
 	// access_token expired — a refresh fixes it, so this is retryable auth.
 	case apiErr.ErrCode == 42001:
 		code, exit, retryable = output.ErrAuth, ExitAuth, true
@@ -296,7 +314,7 @@ func accessToken(alias string) (*config.Config, config.Account, string, error) {
 	if cached, ok := config.LoadCachedToken(account.AppID); ok && time.Until(cached.ExpiresAt) > tokenExpiryMargin {
 		return cfg, account, cached.AccessToken, nil
 	}
-	client, err := apiClient(cfg)
+	client, err := apiClientFor(cfg, account)
 	if err != nil {
 		return nil, config.Account{}, "", err
 	}
@@ -310,8 +328,36 @@ func accessToken(alias string) (*config.Config, config.Account, string, error) {
 	return cfg, account, token.AccessToken, nil
 }
 
-func apiClient(cfg *config.Config) (*mpapi.Client, error) {
-	return mpapi.NewWithProxy(cfg.APIBase, cfg.APIProxy)
+// apiClientFor builds the API client an account must use: its own proxy
+// override when it has one, otherwise the global proxy. Two accounts can
+// therefore keep separate egress paths (and separate allowlisted source IPs).
+//
+// Every business command must build its client this way: a token fetched
+// through one egress path and a request sent through another would come from
+// two different source IPs, and only one of them can be allowlisted.
+func apiClientFor(cfg *config.Config, account config.Account) (*mpapi.Client, error) {
+	return mpapi.NewWithProxy(cfg.APIBase, config.ProxyFor(cfg, account))
+}
+
+// redactProxy removes the credentials from a proxy URL so a URL that carries
+// a password never reaches stdout, stderr, an error envelope or the audit
+// log.
+func redactProxy(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.User == nil {
+		return value
+	}
+	if _, hasPassword := parsed.User.Password(); !hasPassword {
+		return value
+	}
+	// "redacted" has no characters a URL encoder would escape, so the
+	// marker stays readable in the output.
+	parsed.User = url.UserPassword(parsed.User.Username(), "redacted")
+	return parsed.String()
 }
 
 // markUntrusted lists the subtrees of res that carry external, uncontrolled

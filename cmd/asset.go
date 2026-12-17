@@ -26,7 +26,7 @@ var assetCountCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -61,7 +61,7 @@ var assetListCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -94,7 +94,7 @@ var assetGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -128,7 +128,7 @@ var assetDeleteCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -174,7 +174,7 @@ var assetTempUploadCmd = writeCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -210,7 +210,7 @@ var assetTempGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -241,7 +241,7 @@ var assetTempHDVoiceCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}

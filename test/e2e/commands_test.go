@@ -135,6 +135,17 @@ var boundaryCases = []boundaryCase{
 	// token
 	{name: "token status", args: []string{"token", "status"}},
 	{name: "token refresh", args: []string{"token", "refresh"}},
+
+	// auth
+	{name: "auth list", args: []string{"auth", "list"}},
+	{name: "auth status", args: []string{"auth", "status"}},
+	{name: "auth login", write: true, args: []string{
+		"auth", "login", "--alias", "main", "--app-id", "wx-new", "--secret", "s3cret"}},
+	{name: "auth switch", write: true, args: []string{"auth", "switch", "--alias", "main"}},
+	{name: "auth logout", write: true, args: []string{"auth", "logout", "--alias", "main"}},
+
+	// doctor with the network probe
+	{name: "doctor network", args: []string{"doctor", "--network"}},
 }
 
 func TestBoundary_AllLeafCommands(t *testing.T) {

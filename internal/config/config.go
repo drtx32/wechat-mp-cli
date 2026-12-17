@@ -29,6 +29,11 @@ type Account struct {
 	AppID     string `json:"app_id"`
 	AppSecret string `json:"app_secret,omitempty"`
 	Source    string `json:"source,omitempty"`
+	// Proxy is an optional per-account proxy override. When set, this
+	// account's API calls leave through it instead of the global APIProxy,
+	// so two accounts can use different egress paths (and different
+	// allowlisted source IPs) without colliding.
+	Proxy string `json:"proxy,omitempty"`
 	// Storage reports the at-rest backend that served the secret:
 	// "keyring", "encrypted-file", or "" (env-provided).
 	Storage string `json:"-"`
@@ -47,6 +52,7 @@ type diskAccount struct {
 	AppSecret     string `json:"app_secret,omitempty"`
 	AppSecretEnc  string `json:"app_secret_enc,omitempty"`
 	SecretStorage string `json:"secret_storage,omitempty"`
+	Proxy         string `json:"proxy,omitempty"`
 }
 
 type PublicAccount struct {
@@ -57,6 +63,12 @@ type PublicAccount struct {
 	HasAppSecret     bool   `json:"has_app_secret"`
 	SecretStorage    string `json:"secret_storage,omitempty"`
 	AppSecretPreview string `json:"app_secret_preview,omitempty"`
+	// Proxy is the per-account proxy override, when one is configured.
+	Proxy string `json:"proxy,omitempty"`
+	// EffectiveProxy is the proxy this account's requests actually use: its
+	// own override when set, otherwise the global one. It is reported so a
+	// caller can tell which egress path an account takes.
+	EffectiveProxy string `json:"effective_proxy,omitempty"`
 }
 
 func Dir() string {
@@ -106,6 +118,7 @@ func Load() (*Config, error) {
 				AppID:     strings.TrimSpace(a.AppID),
 				AppSecret: secret,
 				Source:    "config",
+				Proxy:     strings.TrimSpace(a.Proxy),
 				Storage:   storage,
 			})
 		}
@@ -120,10 +133,39 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
+// Save persists the configuration. The whole read-modify-write cycle a caller
+// performs (load, mutate, save) must run through Update; Save on its own is
+// for callers that already hold the configuration.
 func Save(cfg *Config) error {
-	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return fmt.Errorf("creating config dir: %w", err)
-	}
+	return withFileLock(configLockFile, func() error {
+		return saveLocked(cfg)
+	})
+}
+
+// Update loads the configuration, applies mutate to it and persists the
+// result — all while holding the configuration lock. Two processes that both
+// change the configuration therefore serialize instead of overwriting each
+// other's change.
+//
+// The mutator may clear cached tokens (which takes the token-cache lock);
+// the lock order is always configuration -> token cache, so no deadlock can
+// form.
+func Update(mutate func(cfg *Config) error) error {
+	return withFileLock(configLockFile, func() error {
+		cfg, err := Load()
+		if err != nil {
+			return err
+		}
+		if err := mutate(cfg); err != nil {
+			return err
+		}
+		return saveLocked(cfg)
+	})
+}
+
+// saveLocked writes the configuration. The caller must hold the
+// configuration lock.
+func saveLocked(cfg *Config) error {
 	disk := diskConfig{
 		DefaultAccount: strings.TrimSpace(cfg.DefaultAccount),
 		APIBase:        strings.TrimRight(strings.TrimSpace(cfg.APIBase), "/"),
@@ -135,16 +177,26 @@ func Save(cfg *Config) error {
 	for i := range cfg.Accounts {
 		a := &cfg.Accounts[i]
 		appID := strings.TrimSpace(a.AppID)
+		entry := diskAccount{
+			Alias: strings.TrimSpace(a.Alias),
+			AppID: appID,
+			Proxy: strings.TrimSpace(a.Proxy),
+		}
+		// A logged-out account keeps its alias and app_id but holds no
+		// secret: drop any stored secret instead of writing an empty one.
+		if strings.TrimSpace(a.AppSecret) == "" {
+			_ = keyringDelete(keyringService, keyringAccountKey(appID))
+			a.Storage = ""
+			disk.Accounts = append(disk.Accounts, entry)
+			continue
+		}
 		// Keyring three-part pattern (SEC-SPEC §4): secret to the OS keyring,
 		// zero-secret config. Machine-bound file encryption only as the
 		// visible fallback when no keyring service is available.
 		if err := keyringSet(keyringService, keyringAccountKey(appID), a.AppSecret); err == nil {
 			a.Storage = storageKeyring
-			disk.Accounts = append(disk.Accounts, diskAccount{
-				Alias:         strings.TrimSpace(a.Alias),
-				AppID:         appID,
-				SecretStorage: storageKeyring,
-			})
+			entry.SecretStorage = storageKeyring
+			disk.Accounts = append(disk.Accounts, entry)
 			continue
 		}
 		secretEnc, err := encrypt(a.AppSecret)
@@ -152,18 +204,18 @@ func Save(cfg *Config) error {
 			return fmt.Errorf("encrypting app secret for %s: %w", a.Alias, err)
 		}
 		a.Storage = storageEncryptedFile
-		disk.Accounts = append(disk.Accounts, diskAccount{
-			Alias:         strings.TrimSpace(a.Alias),
-			AppID:         appID,
-			AppSecretEnc:  secretEnc,
-			SecretStorage: storageEncryptedFile,
-		})
+		entry.SecretStorage = storageEncryptedFile
+		entry.AppSecretEnc = secretEnc
+		disk.Accounts = append(disk.Accounts, entry)
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding config: %w", err)
 	}
-	if err := os.WriteFile(FilePath(), data, 0o600); err != nil {
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return fmt.Errorf("creating config dir: %w", err)
+	}
+	if err := writeFileAtomic(FilePath(), data, 0o600); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
@@ -173,6 +225,7 @@ func AddOrUpdateAccount(cfg *Config, account Account, makeDefault bool) error {
 	account.Alias = strings.TrimSpace(account.Alias)
 	account.AppID = strings.TrimSpace(account.AppID)
 	account.AppSecret = strings.TrimSpace(account.AppSecret)
+	account.Proxy = strings.TrimSpace(account.Proxy)
 	if account.Alias == "" {
 		return errors.New("account alias is required")
 	}
@@ -196,6 +249,44 @@ func AddOrUpdateAccount(cfg *Config, account Account, makeDefault bool) error {
 		cfg.DefaultAccount = account.Alias
 	}
 	return nil
+}
+
+// ProxyFor returns the proxy an account's API requests must use: the
+// account's own override when it has one, otherwise the global proxy. Keeping
+// the override per account is what isolates two accounts that need different
+// egress paths (and therefore different allowlisted source IPs).
+func ProxyFor(cfg *Config, account Account) string {
+	if account.Proxy != "" {
+		return account.Proxy
+	}
+	if cfg == nil {
+		return ""
+	}
+	return cfg.APIProxy
+}
+
+// LogoutAccount clears the stored credential of one account: the secret is
+// dropped from the keyring and from the config entry, and the cached access
+// token for that app_id is discarded. The alias and app_id stay in the
+// configuration so the account remains visible in the roster, credential-less.
+// It reports whether an account with that alias existed.
+func LogoutAccount(cfg *Config, alias string) (Account, bool) {
+	alias = strings.TrimSpace(alias)
+	if alias == "" {
+		return Account{}, false
+	}
+	for i, a := range cfg.Accounts {
+		if a.Alias != alias {
+			continue
+		}
+		appID := strings.TrimSpace(a.AppID)
+		_ = keyringDelete(keyringService, keyringAccountKey(appID))
+		_ = ClearCachedToken(appID)
+		cfg.Accounts[i].AppSecret = ""
+		cfg.Accounts[i].Storage = ""
+		return cfg.Accounts[i], true
+	}
+	return Account{}, false
 }
 
 func RemoveAccount(cfg *Config, alias string) bool {
@@ -271,6 +362,8 @@ func PublicAccounts(cfg *Config) []PublicAccount {
 			HasAppSecret:     a.AppSecret != "",
 			SecretStorage:    a.Storage,
 			AppSecretPreview: previewSecret(a.AppSecret),
+			Proxy:            a.Proxy,
+			EffectiveProxy:   ProxyFor(cfg, a),
 		})
 	}
 	return out
@@ -331,6 +424,12 @@ func previewSecret(secret string) string {
 		return "***"
 	}
 	return secret[:4] + "..." + secret[len(secret)-4:]
+}
+
+// PreviewSecret returns the short, non-reversible preview of a secret that
+// every public surface reports instead of the value itself.
+func PreviewSecret(secret string) string {
+	return previewSecret(secret)
 }
 
 func machineKey() ([]byte, error) {

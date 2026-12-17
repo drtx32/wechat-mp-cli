@@ -13,6 +13,46 @@ Account API** (`https://api.weixin.qq.com`).
   asserted. The one real write was a temporary material upload, which WeChat
   auto-expires in 3 days — no cleanup required.
 
+## Guided sign-in and IP-allowlist diagnostics — mock-verified, live pending
+
+New surface: `auth login` / `auth list` / `auth status` / `auth switch` /
+`auth logout`, `doctor --network`, and the per-account proxy override.
+
+**No live run was performed for this round.** The sign-in flow needs a real
+AppID/AppSecret pair and a real 40164 rejection to exercise, and the issue
+that tracks this work assigns the real-account acceptance to the owner (a
+Mac session with real credentials) — it was explicitly out of scope for the
+implementing agent, which is forbidden from touching real credentials.
+
+Verification was therefore done **offline against the built binary** and
+against a **mock upstream**, with synthetic credentials only. Aggregate
+pass/fail only — no AppID, AppSecret, token, or source IP is recorded here.
+
+| Contract point | Result | Method |
+|---|---|---|
+| `auth login` — non-interactive, no prompt, no browser | PASS | e2e `TestAuthLoginWithoutATerminalNeverPrompts`: no terminal ⇒ no prompt, no browser, `E_CONFIRMATION_REQUIRED` naming `--dry-run`/`--alias`; `TestAuthLoginWithoutCredentialsIsAUsageError`: missing flags ⇒ `E_USAGE`, exit 2. |
+| `auth login` — fresh token request, not the cached one | PASS | cmd unit test `TestVerifyCredentialUsesAFreshToken`: exactly one upstream request, the cached token is never read. |
+| `auth login` — credential verified, then saved by `--confirm` | PASS | e2e `TestAuthLoginVerifiesAndSaves`: dry-run returns a confirm token, the confirm step persists the credential, the roster shows it, and the AppSecret appears in neither stdout nor stderr. |
+| 40164 — valid observed IP | PASS | e2e `TestAuthLoginReportsTheObservedIPOn40164`: `E_FORBIDDEN`, exit 4, `details.observed_source_ip` = the address WeChat named, `details.console_url` + `details.remediation` present, not retryable. |
+| 40164 — missing IP | PASS | cmd unit test `TestParseObservedIP/missing_address`: no address is reported. |
+| 40164 — malformed IP | PASS | e2e `TestAuthLoginReportsNoIPWhenWeChatDoesNotNameOne`: `observed_source_ip` is null with an explanatory note — a malformed address is never forwarded to the user. |
+| 40164 — retry after the allowlist update, and a changed IP | PASS | cmd unit tests `TestVerifyCredentialRetriesAfterTheAllowlistUpdate` and `TestVerifyCredentialReportsAChangedObservedIP`: the flow retries and reports the new address ("changed from … to …"). |
+| 40164 — cancel | PASS | cmd unit test `TestVerifyCredentialCancelsCleanly`: a closed input ⇒ `E_INTERRUPTED`, nothing saved. |
+| Existing-account preservation on failure | PASS | e2e `TestAuthLoginReportsTheObservedIPOn40164`: the previous credential of the alias survives the failed sign-in. |
+| Invalid credentials | PASS | e2e `TestAuthLoginReportsInvalidCredentials`: `E_AUTH`, exit 4. |
+| Timeout | PASS | e2e `TestAuthLoginTimesOut`: `E_TIMEOUT`, exit 8, retryable. |
+| Secret redaction | PASS | e2e + cmd unit tests: the AppSecret never appears in stdout, stderr, the dry-run preview, the error envelope, the audit log, or the confirm-token payload; the pending record stores it machine-bound encrypted. |
+| Same proxy path as business calls | PASS | e2e `TestAuthLoginUsesTheSameProxyPath`: the verification request goes through the configured proxy; cmd unit test `TestProxyForPrefersTheAccountOverride`: a per-account override wins over the global proxy. |
+| `doctor --network` | PASS | e2e `TestDoctorNetworkReportsTheAllowlistState` / `TestDoctorNetworkPassesWhenTheAPIAnswers` / `TestDoctorNetworkSeparatesThePublicLookup`: blocked vs reachable, the observed address, the console URL, the remediation, and the optional public-address lookup reported separately. |
+| Browser-open failure, clipboard offer | PASS | cmd unit tests `TestGuideConsoleFallsBackWhenTheBrowserCannotOpen` / `TestGuideConsoleNeverOpensWithoutConsent` / `TestGuideConsoleSkipsTheBrowserWhenDisabled`: the browser is never opened without an explicit yes, and a failure only prints the URL. |
+| Concurrent writes | PASS | config unit test `TestConcurrentSavesKeepEveryAccount` (race detector): the load/mutate/save cycle is serialized, so no account is dropped. |
+
+**Live acceptance is still owed** for the guided sign-in on a real account
+(the successful path, and the manual allowlist update followed by a successful
+retry). Until that is recorded here, the sign-in surface should be read as
+mock-verified only — the same honest classification the batch round below
+carries.
+
 ## 2026-06-14 — v1.0.2 new commands (live)
 
 Verified against the same test account (aggregate only):

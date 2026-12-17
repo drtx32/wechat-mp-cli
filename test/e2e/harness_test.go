@@ -143,6 +143,24 @@ type jsonError struct {
 // isolated HOME (config, confirm.secret, token cache). The same home must be
 // shared between a dry-run and its confirm step.
 func runCLI(home string, extraEnv map[string]string, args ...string) cmdResult {
+	return runCLIAt(home, mockURL, extraEnv, args...)
+}
+
+// runCLIAt executes the built binary against an explicit API base, for the
+// scenarios that need a bespoke upstream response (a 40164 allowlist
+// rejection, an invalid credential, a stalled request).
+func runCLIAt(home, apiBase string, extraEnv map[string]string, args ...string) cmdResult {
+	return runCLIEnv(home, apiBase, true, extraEnv, args...)
+}
+
+// runCLIWithoutEnvCredentials executes the binary without the harness-wide
+// environment credentials, so no implicit "env" account appears in the
+// configuration and the configured roster is the only one under test.
+func runCLIWithoutEnvCredentials(home, apiBase string, extraEnv map[string]string, args ...string) cmdResult {
+	return runCLIEnv(home, apiBase, false, extraEnv, args...)
+}
+
+func runCLIEnv(home, apiBase string, withEnvCredentials bool, extraEnv map[string]string, args ...string) cmdResult {
 	cmd := exec.Command(binaryPath, args...)
 	drop := map[string]bool{
 		"WECHAT_MP_CLI_API_BASE": true, "WECHAT_MP_CLI_APP_ID": true,
@@ -159,12 +177,16 @@ func runCLI(home string, extraEnv map[string]string, args ...string) cmdResult {
 		}
 	}
 	env = append(env,
-		"WECHAT_MP_CLI_API_BASE="+mockURL,
-		"WECHAT_MP_CLI_APP_ID=wx-test-app",
-		"WECHAT_MP_CLI_APP_SECRET=test-secret",
+		"WECHAT_MP_CLI_API_BASE="+apiBase,
 		"HOME="+home,
 		"USERPROFILE="+home,
 	)
+	if withEnvCredentials {
+		env = append(env,
+			"WECHAT_MP_CLI_APP_ID=wx-test-app",
+			"WECHAT_MP_CLI_APP_SECRET=test-secret",
+		)
+	}
 	for k, v := range extraEnv {
 		env = append(env, k+"="+v)
 	}

@@ -62,7 +62,7 @@ var tokenRefreshCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
 		}
-		client, err := apiClient(cfg)
+		client, err := apiClientFor(cfg, account)
 		if err != nil {
 			return handleError(err)
 		}
@@ -78,6 +78,7 @@ var tokenRefreshCmd = readCommand(&cobra.Command{
 			"account":     account.Alias,
 			"app_id":      account.AppID,
 			"api_base":    cfg.APIBase,
+			"api_proxy":   redactProxy(config.ProxyFor(cfg, account)),
 			"token_ok":    token.AccessToken != "",
 			"expires_in":  token.ExpiresIn,
 			"expires_at":  expiresAt.Format(time.RFC3339),

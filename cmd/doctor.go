@@ -39,6 +39,12 @@ var doctorCmd = readCommand(&cobra.Command{
 				Fix:     releaseReadinessCheckFix(),
 			},
 		}
+		var network *networkDiagnostics
+		if doctorNetworkFlags.network {
+			check, diag := checkNetwork(cfg)
+			network = diag
+			checks = append(checks, check)
+		}
 		blocking := false
 		for _, check := range checks {
 			if check.Status == "fail" {
@@ -64,11 +70,13 @@ var doctorCmd = readCommand(&cobra.Command{
 			"config_path": config.FilePath(),
 			"checks":      checks,
 			"notices":     notices,
+			"network":     network,
 		})
 	},
 }, "doctor")
 
 func init() {
+	initNetworkFlags(doctorCmd)
 	rootCmd.AddCommand(doctorCmd)
 }
 

@@ -223,6 +223,25 @@ func (c *Client) StableToken(ctx context.Context, appID, appSecret string, force
 	return &out, nil
 }
 
+// ProbeAllowlist performs a credential-free request against the token
+// endpoint. It is the connectivity and IP-allowlist probe used by
+// `doctor --network`: the business errcode it produces says whether the
+// caller IP is allowlisted (40164) while the fact that WeChat answered at
+// all proves the network path works.
+//
+// No credential is sent, so the probe cannot mint a token or consume quota.
+func (c *Client) ProbeAllowlist(ctx context.Context) error {
+	endpoint := c.BaseURL + "/cgi-bin/token?grant_type=client_credential"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.UserAgent)
+	var out map[string]any
+	return c.do(req, &out)
+}
+
 func (c *Client) UploadImage(ctx context.Context, accessToken, imagePath, uploadType string) (*UploadResponse, error) {
 	file, err := os.Open(imagePath)
 	if err != nil {
