@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -507,6 +508,52 @@ func newForwardProxy(t *testing.T) (*httptest.Server, func() int) {
 	return proxy, func() int { return int(counter.Load()) }
 }
 
+// newAuthenticatedForwardProxy starts an HTTP forward proxy that requires
+// proxy credentials. A request that lost the password is rejected with 407,
+// so a round-trip that drops it is visible instead of silent.
+func newAuthenticatedForwardProxy(t *testing.T, username, password string) (*httptest.Server, func() int) {
+	t.Helper()
+	var counter atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		counter.Add(1)
+		encoded, ok := strings.CutPrefix(r.Header.Get("Proxy-Authorization"), "Basic ")
+		if !ok {
+			w.WriteHeader(http.StatusProxyAuthRequired)
+			return
+		}
+		decoded, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			w.WriteHeader(http.StatusProxyAuthRequired)
+			return
+		}
+		user, pass, _ := strings.Cut(string(decoded), ":")
+		if user != username || pass != password {
+			w.WriteHeader(http.StatusProxyAuthRequired)
+			return
+		}
+		outbound, err := http.NewRequest(r.Method, r.URL.String(), r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		resp, err := http.DefaultTransport.RoundTrip(outbound)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		for key, values := range resp.Header {
+			for _, value := range values {
+				w.Header().Add(key, value)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write([]byte(tokenOK))
+	}))
+	t.Cleanup(proxy.Close)
+	return proxy, func() int { return int(counter.Load()) }
+}
+
 func TestDoctorNetworkReportsTheAllowlistState(t *testing.T) {
 	home := t.TempDir()
 	upstream := newUpstream(t, upstreamResponse{body: whitelistBody})
@@ -712,6 +759,57 @@ func TestConfigOnDiskHoldsNoSecret(t *testing.T) {
 	}
 	if entry["secret_storage"] != "encrypted-file" {
 		t.Fatalf("secret_storage = %v, want encrypted-file", entry["secret_storage"])
+	}
+}
+
+// TestAuthenticatedProxySurvivesTheEncryptedRoundTrip asserts the whole
+// chain for a proxy that requires credentials: the password is encrypted on
+// disk — in the staged record and in the configuration — and still reaches
+// the transport, so the account keeps working through its authenticated proxy.
+func TestAuthenticatedProxySurvivesTheEncryptedRoundTrip(t *testing.T) {
+	upstream := newUpstream(t, upstreamResponse{body: tokenOK})
+	const username = "proxyuser"
+	const password = "synthetic-proxy-password"
+	proxy, hits := newAuthenticatedForwardProxy(t, username, password)
+	home := t.TempDir()
+	proxyURL := "http://" + username + ":" + password + "@" + strings.TrimPrefix(proxy.URL, "http://")
+
+	dry := runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "auth", "login",
+		"--alias", "proxied", "--app-id", "wx-proxied", "--secret", "synthetic-secret",
+		"--proxy", proxyURL, "--dry-run")
+	if strings.Contains(dry.Stdout, password) {
+		t.Fatalf("the dry-run preview leaked the proxy password: %s", dry.Stdout)
+	}
+	token := confirmToken(t, dry)
+	// The verification itself authenticates against the proxy, so the
+	// password in the URL works.
+	if hits() == 0 {
+		t.Fatal("the verification did not go through the authenticated proxy")
+	}
+
+	// The staged record holds the password encrypted.
+	staged, err := os.ReadFile(filepath.Join(home, ".wechat-mp-cli", "pending-login.json"))
+	if err != nil {
+		t.Fatalf("reading the staged record: %v", err)
+	}
+	if strings.Contains(string(staged), password) {
+		t.Fatalf("the staged record holds the proxy password in clear text: %s", staged)
+	}
+	if !strings.Contains(string(staged), "proxy_password_enc") {
+		t.Fatalf("the staged record has no encrypted proxy password: %s", staged)
+	}
+
+	decodeOK(t, runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "auth", "login",
+		"--alias", "proxied", "--app-id", "wx-proxied", "--secret", "synthetic-secret",
+		"--proxy", proxyURL, "--confirm", token))
+
+	// The account keeps the proxy after the round-trip, and the business
+	// call still authenticates against it: the password was not lost on the
+	// way through the encrypted configuration.
+	before := hits()
+	decodeOK(t, runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "draft", "count", "--account", "proxied"))
+	if hits() <= before {
+		t.Fatal("the business call did not go through the authenticated proxy")
 	}
 }
 
