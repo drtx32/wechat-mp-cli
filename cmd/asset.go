@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,7 +106,7 @@ var assetGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		return printOrSaveMedia(account.Alias, assetGet.mediaID, assetGet.output, assetGet.overwrite, res)
+		return printOrSaveMedia(account.Alias, assetGet.mediaID, assetGet.output, assetGet.overwrite, mcpImageRequested(cmd), res)
 	},
 }, "asset")
 
@@ -221,7 +222,7 @@ var assetTempGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		return printOrSaveMedia(account.Alias, assetTempGet.mediaID, assetTempGet.output, assetTempGet.overwrite, res)
+		return printOrSaveMedia(account.Alias, assetTempGet.mediaID, assetTempGet.output, assetTempGet.overwrite, mcpImageRequested(cmd), res)
 	},
 }, "asset")
 
@@ -252,7 +253,7 @@ var assetTempHDVoiceCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		return printOrSaveMedia(account.Alias, assetTempHDVoice.mediaID, assetTempHDVoice.output, assetTempHDVoice.overwrite, res)
+		return printOrSaveMedia(account.Alias, assetTempHDVoice.mediaID, assetTempHDVoice.output, assetTempHDVoice.overwrite, false, res)
 	},
 }, "asset")
 
@@ -265,6 +266,7 @@ func init() {
 	assetGetCmd.Flags().StringVar(&assetGet.account, "account", "", "Account alias; defaults to configured default")
 	assetGetCmd.Flags().StringVar(&assetGet.mediaID, "media-id", "", "Permanent material media_id")
 	assetGetCmd.Flags().StringVar(&assetGet.output, "output", "", "Output file for binary material responses")
+	assetGetCmd.Flags().Bool("mcp-image", false, "Return native MCP image envelope instead of standard JSON (requires image media and no --output)")
 	assetGetCmd.Flags().BoolVar(&assetGet.overwrite, "overwrite", false, "Overwrite --output if it already exists")
 	assetDeleteCmd.Flags().StringVar(&assetDelete.account, "account", "", "Account alias; defaults to configured default")
 	assetDeleteCmd.Flags().StringVar(&assetDelete.mediaID, "media-id", "", "Permanent material media_id")
@@ -274,6 +276,7 @@ func init() {
 	assetTempGetCmd.Flags().StringVar(&assetTempGet.account, "account", "", "Account alias; defaults to configured default")
 	assetTempGetCmd.Flags().StringVar(&assetTempGet.mediaID, "media-id", "", "Temporary media media_id")
 	assetTempGetCmd.Flags().StringVar(&assetTempGet.output, "output", "", "Output file for binary media responses")
+	assetTempGetCmd.Flags().Bool("mcp-image", false, "Return native MCP image envelope instead of standard JSON (requires image media and no --output)")
 	assetTempGetCmd.Flags().BoolVar(&assetTempGet.overwrite, "overwrite", false, "Overwrite --output if it already exists")
 	assetTempHDVoiceCmd.Flags().StringVar(&assetTempHDVoice.account, "account", "", "Account alias; defaults to configured default")
 	assetTempHDVoiceCmd.Flags().StringVar(&assetTempHDVoice.mediaID, "media-id", "", "JSSDK uploadVoice serverID/media_id")
@@ -303,15 +306,21 @@ func validTemporaryMediaType(value string) bool {
 	}
 }
 
-func printOrSaveMedia(accountAlias, mediaID, outputPath string, overwrite bool, res *mpapi.MediaDownloadResponse) error {
+func printOrSaveMedia(accountAlias, mediaID, outputPath string, overwrite, mcpImage bool, res *mpapi.MediaDownloadResponse) error {
+	if mcpImage && (!jsonMode || outputPath != "") {
+		return fail(ExitBadArgs, output.ErrValidation, "--mcp-image requires JSON mode and no --output", false)
+	}
 	if res.JSON != nil {
 		res.JSON["account"] = accountAlias
 		res.JSON["media_id"] = mediaID
 		return printData(res.JSON)
 	}
 	if outputPath == "" {
-		if jsonMode {
-			return printMCPImage(accountAlias, mediaID, res)
+		if mcpImage {
+			mimeType, _, err := mime.ParseMediaType(res.ContentType)
+			if err == nil && strings.HasPrefix(mimeType, "image/") && len(res.Content) > 0 {
+				return printMCPImage(accountAlias, mediaID, mimeType, res)
+			}
 		}
 		return fail(ExitBadArgs, output.ErrValidation, "response is binary; pass --output to save it", false)
 	}
@@ -341,11 +350,12 @@ func printOrSaveMedia(accountAlias, mediaID, outputPath string, overwrite bool, 
 
 // printMCPImage emits the native envelope understood by cli2mcp-gateway.
 // MCP image data is base64 encoded; keep descriptive metadata in structuredContent.
-func printMCPImage(accountAlias, mediaID string, res *mpapi.MediaDownloadResponse) error {
-	mimeType := res.ContentType
-	if mimeType == "" {
-		mimeType = "application/octet-stream"
-	}
+func mcpImageRequested(cmd *cobra.Command) bool {
+	value, _ := cmd.Flags().GetBool("mcp-image")
+	return value
+}
+
+func printMCPImage(accountAlias, mediaID, mimeType string, res *mpapi.MediaDownloadResponse) error {
 	envelope := map[string]any{
 		"isMcpEnvelope": true,
 		"result": map[string]any{

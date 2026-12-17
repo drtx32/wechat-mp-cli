@@ -168,3 +168,5 @@ npm install --package-lock-only --ignore-scripts
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
 - 第三方声明：[NOTICE.md](NOTICE.md)
 - 许可证：[MIT](LICENSE)
+
+图片素材下载可通过 `asset get` 或 `asset temp get` 的 `--mcp-image` 显式返回原生 MCP 图片（Gateway responseMode: mcp）。普通 JSON 下载及其他二进制媒体仍需 `--output`。

@@ -169,3 +169,5 @@ The quality bar follows `ai-native-cli-spec`: public behavior documented in READ
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 - Notice: [NOTICE.md](NOTICE.md)
 - License: [MIT](LICENSE)
+
+For binary image downloads, use `asset get` or `asset temp get` with `--mcp-image` only for native MCP consumers (Gateway responseMode: mcp). Ordinary JSON downloads require `--output`. Other binary media require `--output`.

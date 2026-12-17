@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in native MCP image output for asset downloads; default JSON and non-image file downloads retain their existing contract.
+
 ## [1.0.12] - 2026-08-26
 
 ### Security
