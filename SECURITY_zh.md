@@ -45,6 +45,8 @@
 - **存储位置**：凭证只存在 `~/.wechat-mp-cli/` 下（如 `config.json`、`profiles.json`）。
 - **文件权限**：凭证/配置文件以 `0600`（仅属主读写）写入；目录为 `0700`。
 - **静态加密**：保存的密钥用 **AES-256-GCM** 加密，密钥由机器/用户绑定因子派生 —— 绝不存明文。历史明文配置（若有）可读以做一次性迁移，下次保存会重写为加密格式。
+- **代理口令**：代理 URL 可能带口令，因此口令会从 URL 中拆出并加密存放（`proxy_password_enc`），scheme、host、port、username 保持明文可读。暂存的登录记录同理。
+- **存储后端开关**：`WECHAT_MP_CLI_SECRET_STORAGE` 指定 AppSecret 的存放位置 —— `keyring`（必须用系统钥匙串）、`encrypted-file`（完全不写、不读、不删系统钥匙串）、不设置则优先钥匙串、加密文件兜底。该开关读自环境变量，因此受限环境可以完全绕开系统钥匙串。
 - **隐藏输入**：交互式输入的 token 以隐藏终端输入读取。
 - **环境变量优先**：环境变量（如 `WECHAT_MP_CLI_HOST`、`WECHAT_MP_CLI_TOKEN`）优先于配置文件。在 CI / Agent 流程中优先用环境变量，避免把凭证落盘。
 - **脱敏**：token、`Authorization` 头、密码及其他敏感 flag 值在 stdout、stderr 和审计日志中均被脱敏（CLI-SPEC §10）。新增携带凭证的 flag 时，要把它登记进敏感 flag 列表。

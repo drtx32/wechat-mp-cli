@@ -167,7 +167,8 @@ func runCLIEnv(home, apiBase string, withEnvCredentials bool, extraEnv map[strin
 		"WECHAT_MP_CLI_APP_SECRET": true, "WECHAT_MP_CLI_ACCOUNT": true,
 		"WECHAT_APP_ID": true, "WECHAT_APP_SECRET": true,
 		"WECHAT_APPID": true, "WECHAT_APPSECRET": true,
-		"HOME": true, "USERPROFILE": true,
+		"WECHAT_MP_CLI_SECRET_STORAGE": true,
+		"HOME":                         true, "USERPROFILE": true,
 	}
 	env := []string{}
 	for _, kv := range os.Environ() {
@@ -180,6 +181,11 @@ func runCLIEnv(home, apiBase string, withEnvCredentials bool, extraEnv map[strin
 		"WECHAT_MP_CLI_API_BASE="+apiBase,
 		"HOME="+home,
 		"USERPROFILE="+home,
+		// The CLI must never touch the OS keyring under test. The macOS
+		// backend shells out to /usr/bin/security, which blocks forever when
+		// HOME has no login keychain, so the storage backend is pinned to
+		// the machine-bound encrypted file for every e2e run.
+		"WECHAT_MP_CLI_SECRET_STORAGE=encrypted-file",
 	)
 	if withEnvCredentials {
 		env = append(env,

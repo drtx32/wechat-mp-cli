@@ -45,6 +45,8 @@ Worst-case blast radius is bounded by the permissions of the configured credenti
 - **Storage location**: credentials live only under `~/.wechat-mp-cli/` (e.g. `config.json`, `profiles.json`).
 - **File permissions**: credential/config files are written `0600` (owner read/write only); the directory is `0700`.
 - **Encryption at rest**: saved secrets are encrypted with **AES-256-GCM** using a machine/user-bound key derivation — never stored as plaintext. Legacy plaintext config (if any) is readable for one-time migration; the next save rewrites it encrypted.
+- **Proxy passwords**: a proxy URL may carry a password, so the password is split off the URL and stored encrypted next to it (`proxy_password_enc`); the scheme, host, port and username stay readable. The same applies to the staged sign-in record.
+- **Storage backend switch**: `WECHAT_MP_CLI_SECRET_STORAGE` pins where app secrets live — `keyring` (the OS keyring is required), `encrypted-file` (the OS keyring is never written, read or deleted), or unset (keyring first, encrypted file as the fallback). The switch is read from the environment, so a sandboxed run can keep the OS keyring out of the picture entirely.
 - **Hidden input**: tokens entered interactively are read with hidden terminal input.
 - **Env-var precedence**: environment variables (e.g. `WECHAT_MP_CLI_HOST`, `WECHAT_MP_CLI_TOKEN`) take precedence over the config file. Prefer them in CI / agent workflows to avoid persisting credentials on disk.
 - **Redaction**: tokens, `Authorization` headers, passwords, and other sensitive flag values are redacted from stdout, stderr, and audit logs (CLI-SPEC §10). When you add a flag that carries a credential, register it in the sensitive-flag list.

@@ -56,7 +56,11 @@ type diskPendingLogin struct {
 	AppID        string `json:"app_id"`
 	AppSecretEnc string `json:"app_secret_enc"`
 	Proxy        string `json:"proxy,omitempty"`
-	MakeDefault  bool   `json:"make_default,omitempty"`
+	// ProxyPasswordEnc holds the encrypted password of the staged proxy URL.
+	// A proxy URL may carry a password, and that password is a credential:
+	// it must not sit on disk in clear text.
+	ProxyPasswordEnc string `json:"proxy_password_enc,omitempty"`
+	MakeDefault      bool   `json:"make_default,omitempty"`
 	// AccessTokenEnc is the verification token, encrypted with the same
 	// machine-bound key as the AppSecret. A bearer token is a usable
 	// credential, so it must never sit on disk in clear text.
@@ -113,18 +117,26 @@ func SavePendingLogin(p *PendingLogin) error {
 	if p.TokenExpiresAt.IsZero() && p.ExpiresIn > 0 {
 		p.TokenExpiresAt = now.Add(time.Duration(p.ExpiresIn) * time.Second)
 	}
+	proxyClear, proxyPassword, _ := splitProxyPassword(p.Proxy)
 	disk := diskPendingLogin{
 		ID:             p.ID,
 		Alias:          p.Alias,
 		AppID:          p.AppID,
 		AppSecretEnc:   secretEnc,
-		Proxy:          p.Proxy,
+		Proxy:          proxyClear,
 		MakeDefault:    p.MakeDefault,
 		AccessTokenEnc: tokenEnc,
 		TokenExpiresAt: p.TokenExpiresAt,
 		ExpiresIn:      p.ExpiresIn,
 		CreatedAt:      p.CreatedAt,
 		ExpiresAt:      p.ExpiresAt,
+	}
+	if proxyPassword != "" {
+		enc, err := encrypt(proxyPassword)
+		if err != nil {
+			return fmt.Errorf("encrypting the pending proxy password: %w", err)
+		}
+		disk.ProxyPasswordEnc = enc
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
@@ -172,12 +184,20 @@ func LoadPendingLogin() (*PendingLogin, error) {
 			return nil, fmt.Errorf("decrypting pending access token: %w", err)
 		}
 	}
+	proxy := disk.Proxy
+	if disk.ProxyPasswordEnc != "" {
+		password, err := decrypt(disk.ProxyPasswordEnc)
+		if err != nil {
+			return nil, fmt.Errorf("decrypting the pending proxy password: %w", err)
+		}
+		proxy = joinProxyPassword(proxy, password)
+	}
 	return &PendingLogin{
 		ID:             disk.ID,
 		Alias:          disk.Alias,
 		AppID:          disk.AppID,
 		AppSecret:      secret,
-		Proxy:          disk.Proxy,
+		Proxy:          proxy,
 		MakeDefault:    disk.MakeDefault,
 		AccessToken:    token,
 		TokenExpiresAt: disk.TokenExpiresAt,

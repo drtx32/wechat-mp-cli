@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/net/proxy"
+
+	"github.com/fatecannotbealtered/wechat-mp-cli/internal/config"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -152,7 +155,14 @@ func newHTTPClient(proxyURL string) (*http.Client, error) {
 	}
 	parsed, err := url.Parse(proxyURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid proxy URL: %w", err)
+		// The parser's error quotes the raw URL, which may carry a
+		// password, so the URL is redacted and only the reason is reported.
+		cause := err
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Err != nil {
+			cause = urlErr.Err
+		}
+		return nil, fmt.Errorf("invalid proxy URL %s: %w", config.RedactProxy(proxyURL), cause)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	switch strings.ToLower(parsed.Scheme) {

@@ -658,6 +658,63 @@ func TestAccountRosterNeverPrintsTheProxyPassword(t *testing.T) {
 	}
 }
 
+// TestConfigOnDiskHoldsNoSecret asserts the at-rest contract (SEC-SPEC §4):
+// the configuration holds no secret in clear text, and the e2e run uses the
+// machine-bound encrypted file rather than the OS keyring — whose macOS
+// backend shells out to /usr/bin/security and blocks forever when HOME has
+// no login keychain.
+func TestConfigOnDiskHoldsNoSecret(t *testing.T) {
+	home := t.TempDir()
+	upstream := newUpstream(t, upstreamResponse{body: tokenOK})
+	const proxyPassword = "synthetic-proxy-password"
+	const appSecret = "synthetic-app-secret"
+	proxyURL := "http://user:" + proxyPassword + "@127.0.0.1:9090"
+
+	dry := runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "setup", "account", "add",
+		"--alias", "proxied", "--app-id", "wx-proxied", "--secret", appSecret,
+		"--proxy", proxyURL, "--dry-run")
+	token := confirmToken(t, dry)
+	added := runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "setup", "account", "add",
+		"--alias", "proxied", "--app-id", "wx-proxied", "--secret", appSecret,
+		"--proxy", proxyURL, "--confirm", token)
+	decodeOK(t, added)
+
+	raw, err := os.ReadFile(filepath.Join(home, ".wechat-mp-cli", "config.json"))
+	if err != nil {
+		t.Fatalf("reading the config: %v", err)
+	}
+	body := string(raw)
+	for _, value := range []string{appSecret, proxyPassword} {
+		if strings.Contains(body, value) {
+			t.Fatalf("the config file holds %q in clear text: %s", value, body)
+		}
+	}
+	if !strings.Contains(body, `"secret_storage": "encrypted-file"`) {
+		t.Fatalf("the e2e run must not use the OS keyring: %s", body)
+	}
+	if !strings.Contains(body, "proxy_password_enc") {
+		t.Fatalf("the proxy password is not encrypted at rest: %s", body)
+	}
+	// The host and the port stay readable: only the password is a secret.
+	if !strings.Contains(body, "127.0.0.1:9090") {
+		t.Fatalf("the proxy host should stay readable: %s", body)
+	}
+
+	// The encrypted secret still works: the roster reports the account as
+	// configured and names the backend that holds it.
+	listed := runCLIWithoutEnvCredentials(home, upstream.URL, nil, "--format", "json", "auth", "list")
+	entry := findAccount(t, decodeOK(t, listed), "proxied")
+	if entry == nil {
+		t.Fatalf("the account is missing from the roster: %s", listed.Stdout)
+	}
+	if entry["has_app_secret"] != true {
+		t.Fatalf("the account has no secret after the round-trip: %s", listed.Stdout)
+	}
+	if entry["secret_storage"] != "encrypted-file" {
+		t.Fatalf("secret_storage = %v, want encrypted-file", entry["secret_storage"])
+	}
+}
+
 // TestDoctorNetworkSeparatesThePublicLookup asserts the optional generic
 // public-address lookup is reported separately from the WeChat-observed one.
 func TestDoctorNetworkSeparatesThePublicLookup(t *testing.T) {

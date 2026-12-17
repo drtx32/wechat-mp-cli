@@ -70,6 +70,7 @@ Environment variables take precedence:
 | `WECHAT_MP_CLI_APP_SECRET` | WeChat Official Account AppSecret |
 | `WECHAT_MP_CLI_API_BASE` | API base URL override, defaults to `https://api.weixin.qq.com` |
 | `WECHAT_MP_CLI_API_PROXY` | Optional API proxy, for example `socks5://127.0.0.1:1080` |
+| `WECHAT_MP_CLI_SECRET_STORAGE` | Where app secrets are stored: `keyring` (OS keyring required), `encrypted-file` (OS keyring never touched), unset = keyring first, encrypted file as fallback |
 
 Add a saved account:
 

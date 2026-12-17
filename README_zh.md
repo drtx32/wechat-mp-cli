@@ -69,6 +69,7 @@ make build
 | `WECHAT_MP_CLI_APP_SECRET` | 微信公众号 AppSecret |
 | `WECHAT_MP_CLI_API_BASE` | API Base 覆盖，默认 `https://api.weixin.qq.com` |
 | `WECHAT_MP_CLI_API_PROXY` | 可选 API 代理，例如 `socks5://127.0.0.1:1080` |
+| `WECHAT_MP_CLI_SECRET_STORAGE` | AppSecret 的存储后端：`keyring`（必须用系统钥匙串）、`encrypted-file`（完全不碰系统钥匙串）、不设置则优先钥匙串、加密文件兜底 |
 
 保存账号：
 

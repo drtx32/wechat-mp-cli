@@ -41,10 +41,15 @@ type Account struct {
 }
 
 type diskConfig struct {
-	DefaultAccount string        `json:"default_account,omitempty"`
-	APIBase        string        `json:"api_base,omitempty"`
-	APIProxy       string        `json:"api_proxy,omitempty"`
-	Accounts       []diskAccount `json:"accounts,omitempty"`
+	DefaultAccount string `json:"default_account,omitempty"`
+	APIBase        string `json:"api_base,omitempty"`
+	APIProxy       string `json:"api_proxy,omitempty"`
+	// APIProxyPasswordEnc holds the encrypted password of the global proxy
+	// URL. The URL itself stays in clear text so the host and the port
+	// remain readable; the password is a credential and must not sit on
+	// disk.
+	APIProxyPasswordEnc string        `json:"api_proxy_password_enc,omitempty"`
+	Accounts            []diskAccount `json:"accounts,omitempty"`
 }
 
 type diskAccount struct {
@@ -54,6 +59,9 @@ type diskAccount struct {
 	AppSecretEnc  string `json:"app_secret_enc,omitempty"`
 	SecretStorage string `json:"secret_storage,omitempty"`
 	Proxy         string `json:"proxy,omitempty"`
+	// ProxyPasswordEnc holds the encrypted password of the per-account
+	// proxy URL.
+	ProxyPasswordEnc string `json:"proxy_password_enc,omitempty"`
 }
 
 type PublicAccount struct {
@@ -97,12 +105,19 @@ func Load() (*Config, error) {
 			cfg.APIBase = strings.TrimRight(strings.TrimSpace(disk.APIBase), "/")
 		}
 		cfg.APIProxy = strings.TrimSpace(disk.APIProxy)
+		if disk.APIProxyPasswordEnc != "" {
+			password, err := decrypt(disk.APIProxyPasswordEnc)
+			if err != nil {
+				return nil, fmt.Errorf("decrypting the api proxy password: %w", err)
+			}
+			cfg.APIProxy = joinProxyPassword(cfg.APIProxy, password)
+		}
 		for _, a := range disk.Accounts {
 			secret := a.AppSecret
 			storage := ""
 			switch {
 			case a.SecretStorage == storageKeyring:
-				secret, err = keyringGet(keyringService, keyringAccountKey(strings.TrimSpace(a.AppID)))
+				secret, err = readSecret(strings.TrimSpace(a.AppID))
 				if err != nil {
 					return nil, fmt.Errorf("reading app secret for %s from OS keyring (re-run 'wechat-mp-cli setup account add'): %w", a.Alias, err)
 				}
@@ -114,12 +129,20 @@ func Load() (*Config, error) {
 				}
 				storage = storageEncryptedFile
 			}
+			proxy := strings.TrimSpace(a.Proxy)
+			if a.ProxyPasswordEnc != "" {
+				password, err := decrypt(a.ProxyPasswordEnc)
+				if err != nil {
+					return nil, fmt.Errorf("decrypting the proxy password for %s: %w", a.Alias, err)
+				}
+				proxy = joinProxyPassword(proxy, password)
+			}
 			cfg.Accounts = append(cfg.Accounts, Account{
 				Alias:     strings.TrimSpace(a.Alias),
 				AppID:     strings.TrimSpace(a.AppID),
 				AppSecret: secret,
 				Source:    "config",
-				Proxy:     strings.TrimSpace(a.Proxy),
+				Proxy:     proxy,
 				Storage:   storage,
 			})
 		}
@@ -167,26 +190,42 @@ func Update(mutate func(cfg *Config) error) error {
 // saveLocked writes the configuration. The caller must hold the
 // configuration lock.
 func saveLocked(cfg *Config) error {
+	proxyClear, proxyPassword, _ := splitProxyPassword(cfg.APIProxy)
 	disk := diskConfig{
 		DefaultAccount: strings.TrimSpace(cfg.DefaultAccount),
 		APIBase:        strings.TrimRight(strings.TrimSpace(cfg.APIBase), "/"),
-		APIProxy:       strings.TrimSpace(cfg.APIProxy),
+		APIProxy:       proxyClear,
 	}
 	if disk.APIBase == "" {
 		disk.APIBase = DefaultAPIBase
 	}
+	if proxyPassword != "" {
+		enc, err := encrypt(proxyPassword)
+		if err != nil {
+			return fmt.Errorf("encrypting the api proxy password: %w", err)
+		}
+		disk.APIProxyPasswordEnc = enc
+	}
 	for i := range cfg.Accounts {
 		a := &cfg.Accounts[i]
 		appID := strings.TrimSpace(a.AppID)
+		accountProxy, accountProxyPassword, _ := splitProxyPassword(a.Proxy)
 		entry := diskAccount{
 			Alias: strings.TrimSpace(a.Alias),
 			AppID: appID,
-			Proxy: strings.TrimSpace(a.Proxy),
+			Proxy: accountProxy,
+		}
+		if accountProxyPassword != "" {
+			enc, err := encrypt(accountProxyPassword)
+			if err != nil {
+				return fmt.Errorf("encrypting the proxy password for %s: %w", a.Alias, err)
+			}
+			entry.ProxyPasswordEnc = enc
 		}
 		// A logged-out account keeps its alias and app_id but holds no
 		// secret: drop any stored secret instead of writing an empty one.
 		if strings.TrimSpace(a.AppSecret) == "" {
-			_ = keyringDelete(keyringService, keyringAccountKey(appID))
+			deleteSecret(appID)
 			a.Storage = ""
 			disk.Accounts = append(disk.Accounts, entry)
 			continue
@@ -194,7 +233,11 @@ func saveLocked(cfg *Config) error {
 		// Keyring three-part pattern (SEC-SPEC §4): secret to the OS keyring,
 		// zero-secret config. Machine-bound file encryption only as the
 		// visible fallback when no keyring service is available.
-		if err := keyringSet(keyringService, keyringAccountKey(appID), a.AppSecret); err == nil {
+		storage, err := storeSecret(appID, a.AppSecret)
+		if err != nil {
+			return err
+		}
+		if storage == storageKeyring {
 			a.Storage = storageKeyring
 			entry.SecretStorage = storageKeyring
 			disk.Accounts = append(disk.Accounts, entry)
@@ -281,7 +324,7 @@ func LogoutAccount(cfg *Config, alias string) (Account, bool) {
 			continue
 		}
 		appID := strings.TrimSpace(a.AppID)
-		_ = keyringDelete(keyringService, keyringAccountKey(appID))
+		deleteSecret(appID)
 		_ = ClearCachedToken(appID)
 		cfg.Accounts[i].AppSecret = ""
 		cfg.Accounts[i].Storage = ""
@@ -301,7 +344,7 @@ func RemoveAccount(cfg *Config, alias string) bool {
 		if a.Alias == alias {
 			removed = true
 			// Best-effort cleanup of the keyring secret and cached token.
-			_ = keyringDelete(keyringService, keyringAccountKey(strings.TrimSpace(a.AppID)))
+			deleteSecret(strings.TrimSpace(a.AppID))
 			_ = ClearCachedToken(strings.TrimSpace(a.AppID))
 			continue
 		}
