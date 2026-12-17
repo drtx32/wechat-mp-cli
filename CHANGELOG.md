@@ -56,6 +56,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer drop an account.
 - A timeout now reports `E_TIMEOUT` (exit 8) instead of a generic network
   error.
+- **A proxy password is now stored encrypted, next to the URL.** SEC-SPEC §4
+  says the config file holds zero secrets, so the password is split off the
+  proxy URL and stored as `proxy_password_enc` (the scheme, host, port and
+  username stay readable), for the global proxy, the per-account proxy and the
+  staged sign-in record. A legacy plaintext entry keeps working until the
+  next save migrates it. **Rollback limit:** the encrypted field is only
+  understood by this version and later — a CLI older than this one reads the
+  URL without its password, so the proxy rejects the connection (407), and
+  its next configuration write drops the unknown field, so the password has to
+  be re-entered with `setup proxy set --url …`. Keep the proxy URL with its
+  password at hand before downgrading.
 
 ### Fixed
 
@@ -82,6 +93,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probe now reports `whitelist_state: "unknown"` and a `warn` check; only a
   40164 (`blocked`) or a credentialed request (`allowed` / `not_blocked`) is
   conclusive.
+- **`doctor --network` no longer reports a stale error next to a passed
+  verdict.** When the credentialed probe succeeded, the `errcode`/`errmsg` of
+  the earlier credential-free stage stayed in the output, so a passing
+  diagnosis still carried an error code from the probe that preceded it. The
+  success path clears both fields.
 
 ## [1.0.12] - 2026-08-26
 

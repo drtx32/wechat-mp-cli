@@ -20,6 +20,23 @@ func doctorUpstream(t *testing.T, body string) *httptest.Server {
 	return server
 }
 
+// doctorStagedUpstream starts a mock WeChat API that answers the two probe
+// stages of `doctor --network` separately: the credential-free probe with
+// probeBody and the credentialed token request with credentialBody.
+func doctorStagedUpstream(t *testing.T, probeBody, credentialBody string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body := probeBody
+		if strings.HasPrefix(r.URL.Path, "/cgi-bin/stable_token") {
+			body = credentialBody
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
 // TestDoctorNetworkNeverClaimsTheAllowlistPassedFromACredentialFreeProbe is
 // the regression for the P2 review finding: a probe that carries no AppID
 // cannot prove that the IP allowlist passed, so it must not report a passed
@@ -116,6 +133,40 @@ func TestDoctorNetworkDoesNotPassOnARefusedCredential(t *testing.T) {
 	}
 	if check.Status == "pass" {
 		t.Fatalf("the network check passed although the credential was refused: %+v", check)
+	}
+}
+
+// TestDoctorNetworkClearsTheStaleErrorOnACredentialedSuccess is the
+// regression for the P3 review finding: when the credentialed probe succeeds,
+// the error fields of the earlier, credential-free stage must not survive.
+//
+// The diagnostic would otherwise report `whitelist_state: "allowed"` next to
+// an errcode from the probe that preceded it, and a machine consumer that
+// reads errcode would treat a working account as failed.
+func TestDoctorNetworkClearsTheStaleErrorOnACredentialedSuccess(t *testing.T) {
+	upstream := doctorStagedUpstream(t,
+		`{"errcode":41002,"errmsg":"appid missing"}`,
+		`{"access_token":"synthetic-token","expires_in":7200}`)
+	cfg := &config.Config{
+		APIBase:        upstream.URL,
+		DefaultAccount: "prod",
+		Accounts: []config.Account{{
+			Alias: "prod", AppID: "wx1", AppSecret: "synthetic-secret", Source: "config",
+		}},
+	}
+
+	check, diag := checkNetwork(cfg)
+	if diag.WhitelistState != "allowed" {
+		t.Fatalf("whitelist_state = %q, want allowed", diag.WhitelistState)
+	}
+	if check.Status != "pass" {
+		t.Fatalf("the network check status = %q, want pass", check.Status)
+	}
+	if diag.ErrCode != 0 {
+		t.Fatalf("errcode = %d, want it cleared with the successful credentialed probe", diag.ErrCode)
+	}
+	if diag.ErrMsg != "" {
+		t.Fatalf("errmsg = %q, want it cleared with the successful credentialed probe", diag.ErrMsg)
 	}
 }
 

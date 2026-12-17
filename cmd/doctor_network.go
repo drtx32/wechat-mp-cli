@@ -213,6 +213,13 @@ func checkNetwork(cfg *config.Config) (doctorCheck, *networkDiagnostics) {
 		switch {
 		case credErr == nil:
 			diag.WhitelistState = whitelistStateAllowed
+			// The credentialed probe succeeded, so the error fields of the
+			// earlier, credential-free stage no longer describe the result.
+			// A passing diagnosis must not carry a stale errcode/errmsg:
+			// a machine consumer that reads errcode would otherwise see an
+			// error next to a verdict that says everything worked.
+			diag.ErrCode = 0
+			diag.ErrMsg = ""
 			diag.Note = "A credentialed request succeeded, so WeChat accepted this AppID, secret and caller IP: the IP is in the API allowlist."
 			check.Status = "pass"
 			check.Message = "the WeChat API is reachable and the caller IP is allowlisted"

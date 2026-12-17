@@ -668,6 +668,44 @@ func TestDoctorNetworkProvesTheAllowlistWithCredentials(t *testing.T) {
 	}
 }
 
+// TestDoctorNetworkClearsTheStaleErrorOnACredentialedSuccess is the
+// regression for the P3 review finding: the credential-free probe fails with a
+// business error and the credentialed probe then succeeds, so the diagnostic
+// must not report the first stage's errcode/errmsg next to a passed verdict.
+//
+// A machine consumer that reads errcode would otherwise treat a working
+// account as failed.
+func TestDoctorNetworkClearsTheStaleErrorOnACredentialedSuccess(t *testing.T) {
+	home := t.TempDir()
+	// The credential-free probe answers with a business error, the
+	// credentialed token request with a token.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/cgi-bin/stable_token") {
+			_, _ = w.Write([]byte(tokenOK))
+			return
+		}
+		_, _ = w.Write([]byte(`{"errcode":41002,"errmsg":"appid missing"}`))
+	}))
+	defer upstream.Close()
+
+	r := runCLIAt(home, upstream.URL, nil, "--format", "json", "doctor", "--network")
+	data := decodeOK(t, r)
+	network, _ := data["network"].(map[string]any)
+	if network == nil {
+		t.Fatalf("doctor --network returned no network block: %s", r.Stdout)
+	}
+	if network["whitelist_state"] != "allowed" {
+		t.Fatalf("whitelist_state = %v, want allowed", network["whitelist_state"])
+	}
+	if _, ok := network["errcode"]; ok {
+		t.Fatalf("the diagnostic carries a stale errcode next to a passed verdict: %s", r.Stdout)
+	}
+	if _, ok := network["errmsg"]; ok {
+		t.Fatalf("the diagnostic carries a stale errmsg next to a passed verdict: %s", r.Stdout)
+	}
+}
+
 // TestAccountRosterNeverPrintsTheProxyPassword is the regression for the P1
 // review finding: a proxy URL may carry a password, and the roster is
 // printed to stdout.
