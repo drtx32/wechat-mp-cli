@@ -88,6 +88,51 @@ func TestUpdateDraftEndpoint(t *testing.T) {
 	}
 }
 
+func TestCoverCropPayloads(t *testing.T) {
+	for _, endpoint := range []string{"add", "update"} {
+		t.Run(endpoint, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Path; got != "/cgi-bin/draft/"+endpoint {
+					t.Errorf("path = %s", got)
+				}
+				var body map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				var entries []map[string]any
+				if endpoint == "add" {
+					if err := json.Unmarshal(body["articles"], &entries); err != nil {
+						t.Error(err)
+					}
+				} else {
+					var entry map[string]any
+					if err := json.Unmarshal(body["articles"], &entry); err != nil {
+						t.Error(err)
+					}
+					entries = []map[string]any{entry}
+				}
+				if len(entries) != 1 || entries[0]["thumb_media_id"] != "THUMB" ||
+					entries[0]["pic_crop_235_1"] != "0_0_0.701493_1" || entries[0]["pic_crop_1_1"] != "0.701493_0_1_1" {
+					t.Errorf("article payload = %#v", entries)
+				}
+				_, _ = w.Write([]byte(`{"errcode":0,"media_id":"DRAFT"}`))
+			}))
+			defer server.Close()
+			client := New(server.URL)
+			article := Article{Title: "T", Content: "C", ThumbMediaID: "THUMB", PicCrop2351: "0_0_0.701493_1", PicCrop11: "0.701493_0_1_1"}
+			var err error
+			if endpoint == "add" {
+				_, err = client.AddDraft(context.Background(), "token", DraftAddRequest{Articles: []Article{article}})
+			} else {
+				_, err = client.UpdateDraft(context.Background(), "token", "DRAFT", 0, article)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestFreePublishDeleteEndpoint(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/cgi-bin/freepublish/delete" {

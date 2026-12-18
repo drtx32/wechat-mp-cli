@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/fatecannotbealtered/wechat-mp-cli/internal/images"
@@ -32,6 +35,8 @@ type draftInputOptions struct {
 	htmlFile           string
 	coverMediaID       string
 	coverFile          string
+	picCrop2351        string
+	picCrop11          string
 	sourceURL          string
 	needOpenComment    int
 	onlyFansCanComment int
@@ -83,6 +88,8 @@ var draftCreateCmd = writeCommand(&cobra.Command{
 			"will_call_api":       true,
 			"api_operation":       "draft/add",
 		}
+		resolved.addCoverCropFields(payload)
+		resolved.addCoverCropFields(preview)
 		ok, err := confirmWrite("draft.create", payload, preview)
 		if err != nil || !ok {
 			return err
@@ -125,6 +132,8 @@ var draftCreateCmd = writeCommand(&cobra.Command{
 			Content:          contentHTML,
 			ContentSourceURL: resolved.SourceURL,
 			ThumbMediaID:     thumbMediaID,
+			PicCrop2351:      resolved.PicCrop2351,
+			PicCrop11:        resolved.PicCrop11,
 		}
 		article.NeedOpenComment = resolved.NeedOpenComment
 		article.OnlyFansCanComment = resolved.OnlyFansCanComment
@@ -178,7 +187,7 @@ var draftUpdateCmd = writeCommand(&cobra.Command{
 			"cover_file":          cleanOptionalPath(resolved.CoverFile),
 			"upload_local_images": opts.uploadImages,
 		}
-		ok, err := confirmWrite("draft.update", payload, map[string]any{
+		preview := map[string]any{
 			"media_id":            draftUpdate.mediaID,
 			"index":               draftUpdate.index,
 			"title":               resolved.Title,
@@ -191,7 +200,10 @@ var draftUpdateCmd = writeCommand(&cobra.Command{
 			"upload_local_images": opts.uploadImages,
 			"will_call_api":       true,
 			"api_operation":       "draft/update",
-		})
+		}
+		resolved.addCoverCropFields(payload)
+		resolved.addCoverCropFields(preview)
+		ok, err := confirmWrite("draft.update", payload, preview)
 		if err != nil || !ok {
 			return err
 		}
@@ -232,6 +244,8 @@ var draftUpdateCmd = writeCommand(&cobra.Command{
 			Content:          contentHTML,
 			ContentSourceURL: resolved.SourceURL,
 			ThumbMediaID:     thumbMediaID,
+			PicCrop2351:      resolved.PicCrop2351,
+			PicCrop11:        resolved.PicCrop11,
 		}
 		article.NeedOpenComment = resolved.NeedOpenComment
 		article.OnlyFansCanComment = resolved.OnlyFansCanComment
@@ -471,6 +485,8 @@ func bindDraftInputFlags(cmd *cobra.Command, opts *draftInputOptions) {
 	cmd.Flags().StringVar(&opts.htmlFile, "html", "", "HTML file to use as article content")
 	cmd.Flags().StringVar(&opts.coverMediaID, "cover-media-id", "", "Existing WeChat material media_id for the cover")
 	cmd.Flags().StringVar(&opts.coverFile, "cover-file", "", "Local cover image to upload as material")
+	cmd.Flags().StringVar(&opts.picCrop2351, "pic-crop-235-1", "", "2.35:1 cover crop on the original image, as x1_y1_x2_y2 (0–1)")
+	cmd.Flags().StringVar(&opts.picCrop11, "pic-crop-1-1", "", "1:1 cover crop on the same original image, as x1_y1_x2_y2 (0–1)")
 	cmd.Flags().StringVar(&opts.sourceURL, "source-url", "", "Original source URL")
 	cmd.Flags().IntVar(&opts.needOpenComment, "need-open-comment", -1, "Comment setting: -1 omit, 0 closed, 1 open")
 	cmd.Flags().IntVar(&opts.onlyFansCanComment, "only-fans-can-comment", -1, "Comment setting: -1 omit, 0 all users, 1 fans only")
@@ -487,6 +503,8 @@ type resolvedDraft struct {
 	CoverMediaID       string
 	CoverFile          string
 	CoverSource        string
+	PicCrop2351        string
+	PicCrop11          string
 	NeedOpenComment    *int
 	OnlyFansCanComment *int
 }
@@ -509,6 +527,13 @@ func resolveDraft(opts draftInputOptions) (*resolvedDraft, error) {
 		NeedOpenComment:    doc.NeedOpenComment,
 		OnlyFansCanComment: doc.OnlyFansCanComment,
 	}
+	var cropErr error
+	if resolved.PicCrop2351, cropErr = validateCoverCrop("--pic-crop-235-1", opts.picCrop2351); cropErr != nil {
+		return nil, cropErr
+	}
+	if resolved.PicCrop11, cropErr = validateCoverCrop("--pic-crop-1-1", opts.picCrop11); cropErr != nil {
+		return nil, cropErr
+	}
 	if opts.needOpenComment >= 0 {
 		resolved.NeedOpenComment = &opts.needOpenComment
 	}
@@ -528,6 +553,46 @@ func resolveDraft(opts draftInputOptions) (*resolvedDraft, error) {
 		resolved.CoverSource = "first_local_inline_image"
 	}
 	return resolved, nil
+}
+
+// Coordinates are normalized to the original image; aspect ratio also depends on
+// the original image dimensions, so WeChat validates the final crop ratio.
+var coverCropCoordinate = regexp.MustCompile("^(0|1)(\\.[0-9]{1,6})?$")
+
+func validateCoverCrop(flag, raw string) (string, error) {
+	box := strings.TrimSpace(raw)
+	if box == "" {
+		return "", nil
+	}
+	parts := strings.Split(box, "_")
+	invalid := fmt.Errorf("%s requires x1_y1_x2_y2 in [0,1], with up to 6 decimals and a positive crop area", flag)
+	if len(parts) != 4 {
+		return "", invalid
+	}
+	var point [4]float64
+	for i, part := range parts {
+		if !coverCropCoordinate.MatchString(part) {
+			return "", invalid
+		}
+		value, err := strconv.ParseFloat(part, 64)
+		if err != nil || value < 0 || value > 1 {
+			return "", invalid
+		}
+		point[i] = value
+	}
+	if point[0] >= point[2] || point[1] >= point[3] {
+		return "", invalid
+	}
+	return box, nil
+}
+
+func (r *resolvedDraft) addCoverCropFields(target map[string]any) {
+	if r.PicCrop2351 != "" {
+		target["pic_crop_235_1"] = r.PicCrop2351
+	}
+	if r.PicCrop11 != "" {
+		target["pic_crop_1_1"] = r.PicCrop11
+	}
 }
 
 func resolveDraftDocument(opts draftInputOptions) (*render.Document, string, error) {

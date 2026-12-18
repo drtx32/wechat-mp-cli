@@ -74,6 +74,8 @@ type Article struct {
 	Content            string   `json:"content"`
 	ContentSourceURL   string   `json:"content_source_url,omitempty"`
 	ThumbMediaID       string   `json:"thumb_media_id"`
+	PicCrop2351        string   `json:"pic_crop_235_1,omitempty"`
+	PicCrop11          string   `json:"pic_crop_1_1,omitempty"`
 	NeedOpenComment    *int     `json:"need_open_comment,omitempty"`
 	OnlyFansCanComment *int     `json:"only_fans_can_comment,omitempty"`
 	ArticleType        string   `json:"article_type,omitempty"`

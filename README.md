@@ -214,6 +214,8 @@ only_fans_can_comment: 0
 
 Local inline images are uploaded to WeChat body-image storage and `<img src>` values are replaced with returned WeChat URLs after confirmation. The cover image can come from `--cover-media-id`, `--cover-file`, frontmatter `cover`, or the first local inline image.
 
+For a single cover image, draft create and update accept optional `--pic-crop-235-1` and `--pic-crop-1-1`. Both take normalized `x1_y1_x2_y2` coordinates on the original cover image, not separate uploads. For a 3350×1000 image with a 2350×1000 panel on the left and a 1000×1000 panel on the right, use `0_0_0.701493_1` and `0.701493_0_1_1`.
+
 ## Remote API Egress
 
 If your local IP is not in the WeChat API allowlist, run an SSH SOCKS tunnel through an allowlisted server:
