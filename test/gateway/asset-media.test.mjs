@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -57,12 +57,14 @@ test("real CLI and Gateway carry opt-in image/audio blocks over loopback MCP", {
   await new Promise((done) => portProbe.close(done));
   const config = resolve(state, "test.json"); // JSON is also valid YAML.
   const token = "synthetic-gateway-token";
+  const workspace = resolve(state, "workspace");
+  await mkdir(workspace);
   await writeFile(config, JSON.stringify({
     name: "wechat-media-integration",
     services: {
       wxmp: {
         adapter: "cli", command: resolve(binary), cwd: state,
-        tool_mode: "triple", auto_json: true, timeout_ms: 5000,
+        tool_mode: "triple", auto_json: true, timeout_ms: 5000, workspace: { path: workspace },
         env: {
           HOME: state, USERPROFILE: state, WECHAT_MP_CLI_SECRET_STORAGE: "encrypted-file",
           WECHAT_MP_CLI_APP_ID: "wx-test-only", WECHAT_MP_CLI_APP_SECRET: "synthetic-secret",
@@ -96,9 +98,11 @@ test("real CLI and Gateway carry opt-in image/audio blocks over loopback MCP", {
     await sleep(100);
   }
   await withSession(port, { token }, async ({ listTools, callTool }) => {
-    assert.ok((await listTools()).tools.some((tool) => tool.name === "wxmp_run"));
+    const tools = (await listTools()).tools;
+    const runners = tools.filter((tool) => tool.name.endsWith("_run") && tool.inputSchema.properties?.responseMode);
+    assert.equal(runners.length, 1, JSON.stringify(tools.map((tool) => tool.name)));
     const fetchMedia = async (name, mode, ...args) =>
-      (await callTool("wxmp_run", { commandPath: ["asset", "get"], args: ["--media-id", name, ...args], responseMode: mode })).result;
+      (await callTool(runners[0].name, { commandPath: ["asset", "get"], args: ["--media-id", name, ...args], responseMode: mode })).result;
     for (const kind of ["image", "audio"]) {
       const [expected, mimeType] = fixtures[kind];
       const native = await fetchMedia(kind, "mcp", `--mcp-${kind}`);
@@ -109,7 +113,7 @@ test("real CLI and Gateway carry opt-in image/audio blocks over loopback MCP", {
     assert.equal((await fetchMedia("video", "mcp", "--mcp-audio")).isError, true);
     const metadata = await fetchMedia("metadata", "structured");
     assert.equal(metadata.structuredContent.data.ok, true);
-    const file = resolve(state, "video.bin");
+    const file = resolve(workspace, "video.bin");
     const saved = await fetchMedia("video", "structured", "--output", file);
     assert.equal(saved.structuredContent.data.ok, true);
     assert.deepEqual(await readFile(file), fixtures.video[0]);
