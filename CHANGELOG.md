@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Draft create/update accept normalized 2.35:1 and 1:1 cover crops using WeChat's documented cover-info payload.
+- Permanent voice, video, and thumbnail upload complements the existing permanent-image workflow.
+- Opt-in MCP media output for supported image/audio downloads; default JSON and file output remain supported.
+- Materials, drafts and published lists support bounded automatic page traversal and resumable offsets.
+- Read-only message and interface analytics and Official Account draft product-card lookup. No private-message send or inbox access.
+
+
 - **`auth` command group — guided sign-in and the account roster.**
   `auth login` gives a `gh auth login`-shaped walkthrough for an Official
   Account credential: it points at the WeChat console, asks for the AppID and

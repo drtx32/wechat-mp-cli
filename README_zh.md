@@ -188,6 +188,10 @@ only_fans_can_comment: 0
 
 确认执行后，本地正文图片会上传到微信正文图片接口，并把 `<img src>` 替换为微信返回的 URL。封面可以来自 `--cover-media-id`、`--cover-file`、frontmatter `cover`，也可以自动使用第一张本地正文图片。
 
+### 业务功能扩展（未发布）
+
+[官方接口覆盖表](docs/OFFICIAL_ENDPOINT_COVERAGE_zh.md)记录了封面裁剪、永久语音/视频/缩略图上传、显式 MCP 图片/音频返回、列表限页遍历、消息与接口统计及草稿商品卡片查询。运行 `wechat-mp-cli reference` 查看安装版本支持的能力和参数。消息统计不读取或回复私信。
+
 ## 远程 API 出口
 
 如果本机 IP 不在微信公众号 API 白名单里，可以通过白名单服务器开 SSH SOCKS 隧道：

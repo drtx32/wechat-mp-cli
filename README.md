@@ -216,6 +216,10 @@ Local inline images are uploaded to WeChat body-image storage and `<img src>` va
 
 For a single cover image, draft create and update accept optional `--pic-crop-235-1` and `--pic-crop-1-1`. Both take normalized `x1_y1_x2_y2` coordinates on the original cover image, not separate uploads. For a 3350×1000 image with a 2350×1000 panel on the left and a 1000×1000 panel on the right, use `0_0_0.701493_1` and `0.701493_0_1_1`.
 
+### Recent business capabilities (unreleased)
+
+The [endpoint coverage matrix](docs/OFFICIAL_ENDPOINT_COVERAGE.md#issue-2-coverage-and-verification) describes the upstream requirements for cover coordinates, permanent voice/video/thumbnail upload, opt-in image/audio MCP responses, bounded list traversal, message/interface analytics, and draft product-card lookup. Discover the options in the installed binary with `wechat-mp-cli reference`. These analytics do not read or reply to private messages.
+
 ## Remote API Egress
 
 If your local IP is not in the WeChat API allowlist, run an SSH SOCKS tunnel through an allowlisted server:

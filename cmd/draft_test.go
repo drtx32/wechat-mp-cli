@@ -3,6 +3,8 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -78,11 +80,22 @@ func TestDraftCoverCropFieldsOptionalAndIndependent(t *testing.T) {
 		}
 		fields := map[string]any{}
 		r.addCoverCropFields(fields)
-		for key, want := range map[string]string{"pic_crop_235_1": tc.horizontal, "pic_crop_1_1": tc.square} {
-			got, ok := fields[key]
-			if ok != (want != "") || (ok && got != want) {
-				t.Errorf("%s = %v, %v, want %q", key, got, ok, want)
+		info := r.coverInfo()
+		if tc.horizontal == "" && tc.square == "" {
+			if info != nil || len(fields) != 0 {
+				t.Fatalf("empty options must omit cover_info: %v", fields)
 			}
+			continue
+		}
+		if info == nil || !reflect.DeepEqual(fields["cover_info"], info) {
+			t.Fatalf("preview mismatch: %v", fields)
+		}
+		got := map[string]string{}
+		for _, c := range info.CropPercentList {
+			got[c.Ratio] = strings.Join([]string{c.X1, c.Y1, c.X2, c.Y2}, "_")
+		}
+		if got["2.35_1"] != tc.horizontal || got["1_1"] != tc.square {
+			t.Fatalf("crops = %v; want %+v", got, tc)
 		}
 	}
 }

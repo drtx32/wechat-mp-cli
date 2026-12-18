@@ -111,15 +111,23 @@ func TestCoverCropPayloads(t *testing.T) {
 					}
 					entries = []map[string]any{entry}
 				}
-				if len(entries) != 1 || entries[0]["thumb_media_id"] != "THUMB" ||
-					entries[0]["pic_crop_235_1"] != "0_0_0.701493_1" || entries[0]["pic_crop_1_1"] != "0.701493_0_1_1" {
+				if len(entries) != 1 || entries[0]["thumb_media_id"] != "THUMB" {
 					t.Errorf("article payload = %#v", entries)
+				} else {
+					wire, _ := json.Marshal(entries[0]["cover_info"])
+					want := `{"crop_percent_list":[{"ratio":"2.35_1","x1":"0","x2":"0.701493","y1":"0","y2":"1"},{"ratio":"1_1","x1":"0.701493","x2":"1","y1":"0","y2":"1"}]}`
+					if string(wire) != want || entries[0]["pic_crop_235_1"] != nil || entries[0]["pic_crop_1_1"] != nil {
+						t.Errorf("unexpected crop payload = %#v", entries[0])
+					}
 				}
 				_, _ = w.Write([]byte(`{"errcode":0,"media_id":"DRAFT"}`))
 			}))
 			defer server.Close()
 			client := New(server.URL)
-			article := Article{Title: "T", Content: "C", ThumbMediaID: "THUMB", PicCrop2351: "0_0_0.701493_1", PicCrop11: "0.701493_0_1_1"}
+			article := Article{Title: "T", Content: "C", ThumbMediaID: "THUMB", CoverInfo: &ArticleCoverInfo{CropPercentList: []ArticleCoverCrop{
+				{Ratio: "2.35_1", X1: "0", Y1: "0", X2: "0.701493", Y2: "1"},
+				{Ratio: "1_1", X1: "0.701493", Y1: "0", X2: "1", Y2: "1"},
+			}}}
 			var err error
 			if endpoint == "add" {
 				_, err = client.AddDraft(context.Background(), "token", DraftAddRequest{Articles: []Article{article}})

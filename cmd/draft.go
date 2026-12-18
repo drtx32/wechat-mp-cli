@@ -132,8 +132,7 @@ var draftCreateCmd = writeCommand(&cobra.Command{
 			Content:          contentHTML,
 			ContentSourceURL: resolved.SourceURL,
 			ThumbMediaID:     thumbMediaID,
-			PicCrop2351:      resolved.PicCrop2351,
-			PicCrop11:        resolved.PicCrop11,
+			CoverInfo:        resolved.coverInfo(),
 		}
 		article.NeedOpenComment = resolved.NeedOpenComment
 		article.OnlyFansCanComment = resolved.OnlyFansCanComment
@@ -244,8 +243,7 @@ var draftUpdateCmd = writeCommand(&cobra.Command{
 			Content:          contentHTML,
 			ContentSourceURL: resolved.SourceURL,
 			ThumbMediaID:     thumbMediaID,
-			PicCrop2351:      resolved.PicCrop2351,
-			PicCrop11:        resolved.PicCrop11,
+			CoverInfo:        resolved.coverInfo(),
 		}
 		article.NeedOpenComment = resolved.NeedOpenComment
 		article.OnlyFansCanComment = resolved.OnlyFansCanComment
@@ -586,12 +584,28 @@ func validateCoverCrop(flag, raw string) (string, error) {
 	return box, nil
 }
 
-func (r *resolvedDraft) addCoverCropFields(target map[string]any) {
-	if r.PicCrop2351 != "" {
-		target["pic_crop_235_1"] = r.PicCrop2351
+func (r *resolvedDraft) coverInfo() *mpapi.ArticleCoverInfo {
+	info := &mpapi.ArticleCoverInfo{}
+	for _, crop := range []struct{ ratio, box string }{
+		{"2.35_1", r.PicCrop2351}, {"1_1", r.PicCrop11},
+	} {
+		if crop.box == "" {
+			continue
+		}
+		p := strings.Split(crop.box, "_") // Already normalized and validated by resolveDraft.
+		info.CropPercentList = append(info.CropPercentList, mpapi.ArticleCoverCrop{
+			Ratio: crop.ratio, X1: p[0], Y1: p[1], X2: p[2], Y2: p[3],
+		})
 	}
-	if r.PicCrop11 != "" {
-		target["pic_crop_1_1"] = r.PicCrop11
+	if len(info.CropPercentList) == 0 {
+		return nil
+	}
+	return info
+}
+
+func (r *resolvedDraft) addCoverCropFields(target map[string]any) {
+	if info := r.coverInfo(); info != nil {
+		target["cover_info"] = info
 	}
 }
 
