@@ -284,17 +284,19 @@ var draftCountCmd = readCommand(&cobra.Command{
 }, "draft_count")
 
 var draftList = struct {
-	account   string
-	offset    int
-	count     int
+	account string
+	wechatListPagination
 	noContent bool
-}{count: 20}
+}{}
 
 var draftListCmd = readCommand(&cobra.Command{
 	Use:   "list",
 	Short: "List draft articles",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := draftList.validate(cmd); err != nil {
+			return err
+		}
 		cfg, account, token, err := accessToken(draftList.account)
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
@@ -303,9 +305,11 @@ var draftListCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		res, err := client.BatchGetDraft(apiCtx(), token, draftList.offset, draftList.count, draftList.noContent)
+		res, err := draftList.run(func(offset, count int) (map[string]any, error) {
+			return client.BatchGetDraft(apiCtx(), token, offset, count, draftList.noContent)
+		})
 		if err != nil {
-			return handleError(err)
+			return err
 		}
 		res["account"] = account.Alias
 		return printData(markUntrusted(res, "item"))
@@ -454,8 +458,7 @@ func init() {
 	draftCountCmd.Flags().StringVar(&draftCountAccount, "account", "", "Account alias; defaults to configured default")
 
 	draftListCmd.Flags().StringVar(&draftList.account, "account", "", "Account alias; defaults to configured default")
-	draftListCmd.Flags().IntVar(&draftList.offset, "offset", 0, "Draft list offset")
-	draftListCmd.Flags().IntVar(&draftList.count, "count", 20, "Draft list count")
+	draftList.bind(draftListCmd)
 	draftListCmd.Flags().BoolVar(&draftList.noContent, "no-content", true, "Omit article content in draft list")
 
 	draftGetCmd.Flags().StringVar(&draftGet.account, "account", "", "Account alias; defaults to configured default")
