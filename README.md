@@ -214,6 +214,21 @@ only_fans_can_comment: 0
 
 Local inline images are uploaded to WeChat body-image storage and `<img src>` values are replaced with returned WeChat URLs after confirmation. The cover image can come from `--cover-media-id`, `--cover-file`, frontmatter `cover`, or the first local inline image.
 
+For a single cover image, draft create and update accept optional `--pic-crop-235-1` and `--pic-crop-1-1`. Both take normalized `x1_y1_x2_y2` coordinates on the original cover image, not separate uploads. For a 3350×1000 image with a 2350×1000 panel on the left and a 1000×1000 panel on the right, use `0_0_0.701493_1` and `0.701493_0_1_1`.
+
+### Recent business capabilities (unreleased)
+
+The [endpoint coverage matrix](docs/OFFICIAL_ENDPOINT_COVERAGE.md#issue-2-coverage-and-verification) describes the upstream requirements for cover coordinates, permanent voice/video/thumbnail upload, opt-in image/audio MCP responses, bounded list traversal, message/interface analytics, and draft product-card lookup. Discover the options in the installed binary with `wechat-mp-cli reference`. These analytics do not read or reply to private messages.
+
+```bash
+wechat-mp-cli asset upload ./clip.mp4 --type video --title Demo --dry-run
+wechat-mp-cli draft list --all --max-pages 5 --no-content
+wechat-mp-cli asset get --media-id IMAGE_ID --mcp-image
+wechat-mp-cli asset temp get --media-id VOICE_ID --mcp-audio
+```
+
+The MCP modes are mutually exclusive with `--output` and require JSON. Use `--output` for unsupported types or payloads over 4 MiB. With a CLI2MCP Gateway synthetic run tool, choose native MCP response mode; a normal tool must allow enough output for the encoded response. Never pass a native media response off as a standard CLI JSON envelope.
+
 ## Remote API Egress
 
 If your local IP is not in the WeChat API allowlist, run an SSH SOCKS tunnel through an allowlisted server:

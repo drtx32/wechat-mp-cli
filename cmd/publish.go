@@ -83,17 +83,19 @@ var publishStatusCmd = readCommand(&cobra.Command{
 }, "publish_status")
 
 var publishList = struct {
-	account   string
-	offset    int
-	count     int
+	account string
+	wechatListPagination
 	noContent bool
-}{count: 20, noContent: true}
+}{noContent: true}
 
 var publishListCmd = readCommand(&cobra.Command{
 	Use:   "list",
 	Short: "List successfully published articles",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := publishList.validate(cmd); err != nil {
+			return err
+		}
 		cfg, account, token, err := accessToken(publishList.account)
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
@@ -102,9 +104,11 @@ var publishListCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		res, err := client.BatchGetPublish(apiCtx(), token, publishList.offset, publishList.count, publishList.noContent)
+		res, err := publishList.run(func(offset, count int) (map[string]any, error) {
+			return client.BatchGetPublish(apiCtx(), token, offset, count, publishList.noContent)
+		})
 		if err != nil {
-			return handleError(err)
+			return err
 		}
 		res["account"] = account.Alias
 		return printData(markUntrusted(res, "item"))
@@ -190,8 +194,7 @@ func init() {
 	publishStatusCmd.Flags().StringVar(&publishStatus.account, "account", "", "Account alias; defaults to configured default")
 	publishStatusCmd.Flags().StringVar(&publishStatus.publishID, "publish-id", "", "Publish job id returned by publish submit")
 	publishListCmd.Flags().StringVar(&publishList.account, "account", "", "Account alias; defaults to configured default")
-	publishListCmd.Flags().IntVar(&publishList.offset, "offset", 0, "Published article list offset")
-	publishListCmd.Flags().IntVar(&publishList.count, "count", 20, "Published article list count")
+	publishList.bind(publishListCmd)
 	publishListCmd.Flags().BoolVar(&publishList.noContent, "no-content", true, "Omit article content in published article list")
 	publishArticleCmd.Flags().StringVar(&publishArticle.account, "account", "", "Account alias; defaults to configured default")
 	publishArticleCmd.Flags().StringVar(&publishArticle.articleID, "article-id", "", "Published article_id")

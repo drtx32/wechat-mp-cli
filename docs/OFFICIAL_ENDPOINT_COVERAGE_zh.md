@@ -4,8 +4,8 @@
 
 ## 来源
 
-- 草稿箱：<https://developers.weixin.qq.com/doc/offiaccount/Draft_Box/Add_draft.html>
-- 发布：<https://developers.weixin.qq.com/doc/offiaccount/Publish/Publish.html>
+- 草稿箱：<https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_add.html>
+- 发布：<https://developers.weixin.qq.com/doc/subscription/api/public/api_freepublish_batchget.html>
 - 留言管理：<https://developers.weixin.qq.com/doc/service/guide/product/comments.html>
 - 数据统计：<https://developers.weixin.qq.com/doc/offiaccount/Analytics/Graphic_Analysis_Data_Interface.html>
 - 素材管理：<https://developers.weixin.qq.com/doc/offiaccount/Asset_Management/New_temporary_materials.html>
@@ -26,17 +26,14 @@
 | 粉丝 | `/cgi-bin/user/info`, `/cgi-bin/user/get` | `user info/list` |
 | 粉丝标签 | `/cgi-bin/tags/create`, `/get`, `/update`, `/delete`, `/cgi-bin/user/tag/get`, `/cgi-bin/tags/members/batchtagging`, `/batchuntagging` | `tag create/get/update/delete/members/tagging/untagging` |
 
-## 有意保留的边界
+## Issue #2：覆盖与验收
 
-本 CLI 不声明覆盖公众号全部 OpenAPI。当前范围是文章生产、发布、评论、素材和文章数据统计主链路，以及相邻的诊断能力。
+| 范围 | 原有行为 | 本次处理与限制 |
+| --- | --- | --- |
+| 草稿封面 | 传永久素材 ID，主分支没有封面坐标 | 保留 Oracle 的两种命令参数，统一映射到官方的 `cover_info.crop_percent_list`。图文稿仅支持 2.35:1 和 1:1；四坐标为原图归一化值。创建与更新均沿用原有写入确认，不上传第二张封面。见[新增草稿](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_add.html)、[更新草稿](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_update.html)。 |
+| 永久素材上传 | `image upload --type material` 已覆盖图片 | 扩展语音、视频和缩略图；继续复用永久素材上传接口，不复制图片入口。视频按文档构造 description，账号权限与语音时长等由微信最终校验。见[新增永久素材](https://developers.weixin.qq.com/doc/subscription/api/material/permanent/api_addmaterial.html)。 |
+| MCP 素材返回 | 默认 CLI JSON，显式文件下载 | 图片、支持的音频可显式返回 MCP 内容；默认仍是 CLI JSON，其他二进制（如视频）走文件，不伪造内容块。见 [MCP 工具响应](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)。 |
+| 列表分页 | 素材、草稿、发布列表为单页 | 按官方的 offset/count 分页，新增有上限的显式遍历与继续位置；未启用遍历仍只读一页。见[素材](https://developers.weixin.qq.com/doc/subscription/api/material/permanent/api_batchgetmaterial.html)、[草稿](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_batchget.html)、[发布](https://developers.weixin.qq.com/doc/subscription/api/public/api_freepublish_batchget.html)。 |
+| 扩展接口 | 已有文章/用户统计，未覆盖以下接口 | 只读消息统计、接口统计和公众号草稿商品卡片查询，统计接口面向企业认证的公众号/服务号；商品卡片接口需直接使用公众号令牌，不支持第三方平台或云调用。不读取私信正文，不改商品、不发送消息。见[消息统计](https://developers.weixin.qq.com/doc/service/api/wedata/mess/api_getupstreammsg.html)、[接口统计](https://developers.weixin.qq.com/doc/service/api/wedata/api/api_getinterfacesummary.html)、[商品卡片](https://developers.weixin.qq.com/doc/subscription/api/draftbox/shop/api_ecsgetproductcardinfo.html)。 |
 
-本轮检查到但暂未实现的数据统计端点：
-
-- 消息数据：`/datacube/getupstreammsg*`。
-- 被动回复/接口数据：`/datacube/getinterfacesummary`, `/datacube/getinterfacesummaryhour`。
-
-本轮检查到但暂未实现的草稿相关端点：
-
-- 商品卡片 DOM：`/channels/ec/service/product/getcardinfo`。
-
-这些可以作为后续扩展，但不影响当前草稿、发布、留言、素材和文章统计主链路的完整性。
+这里的消息统计不是私信收件箱，也不是客服消息收发。公众号商品卡片使用公众号 access token；通用微信小店服务商权限和商品管理不在范围内。写入验收只使用模拟 API；不据此宣称真实账号已有接口权限。

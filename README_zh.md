@@ -188,6 +188,19 @@ only_fans_can_comment: 0
 
 确认执行后，本地正文图片会上传到微信正文图片接口，并把 `<img src>` 替换为微信返回的 URL。封面可以来自 `--cover-media-id`、`--cover-file`、frontmatter `cover`，也可以自动使用第一张本地正文图片。
 
+### 业务功能扩展（未发布）
+
+[官方接口覆盖表](docs/OFFICIAL_ENDPOINT_COVERAGE_zh.md)记录了封面裁剪、永久语音/视频/缩略图上传、显式 MCP 图片/音频返回、列表限页遍历、消息与接口统计及草稿商品卡片查询。运行 `wechat-mp-cli reference` 查看安装版本支持的能力和参数。消息统计不读取或回复私信。
+
+```bash
+wechat-mp-cli asset upload ./clip.mp4 --type video --title Demo --dry-run
+wechat-mp-cli draft list --all --max-pages 5 --no-content
+wechat-mp-cli asset get --media-id IMAGE_ID --mcp-image
+wechat-mp-cli asset temp get --media-id VOICE_ID --mcp-audio
+```
+
+MCP 模式使用 JSON，不能与 `--output` 同时使用。类型不支持或超过 4 MiB 时改用 `--output`。CLI2MCP Gateway 的聚合运行工具应选择原生 MCP 返回；普通工具需为编码后的数据留足输出空间。原生 MCP 返回与常规 CLI JSON 信封是两种不同格式。
+
 ## 远程 API 出口
 
 如果本机 IP 不在微信公众号 API 白名单里，可以通过白名单服务器开 SSH SOCKS 隧道：

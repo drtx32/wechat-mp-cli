@@ -308,23 +308,33 @@ func accessToken(alias string) (*config.Config, config.Account, string, error) {
 	if err != nil {
 		return nil, config.Account{}, "", err
 	}
+	token, err := accessTokenFor(cfg, account)
+	if err != nil {
+		return nil, config.Account{}, "", err
+	}
+	return cfg, account, token, nil
+}
+
+// accessTokenFor uses an already resolved target so a confirmed operation does
+// not silently pick up a different default account or a changed API endpoint.
+func accessTokenFor(cfg *config.Config, account config.Account) (string, error) {
 	// CLI-SPEC §15.1: reuse the cached token until it nears expiry; one CLI
 	// invocation must not mint a token per call (quota + production safety).
 	if cached, ok := config.LoadCachedToken(account.AppID); ok && time.Until(cached.ExpiresAt) > tokenExpiryMargin {
-		return cfg, account, cached.AccessToken, nil
+		return cached.AccessToken, nil
 	}
 	client, err := apiClientFor(cfg, account)
 	if err != nil {
-		return nil, config.Account{}, "", err
+		return "", err
 	}
 	token, err := client.StableToken(apiCtx(), account.AppID, account.AppSecret, false)
 	if err != nil {
-		return nil, config.Account{}, "", err
+		return "", err
 	}
 	expiresAt := time.Now().Add(time.Duration(token.ExpiresIn) * time.Second)
 	// Cache failures must not break the command; the next call just refetches.
 	_ = config.SaveCachedToken(account.AppID, token.AccessToken, expiresAt)
-	return cfg, account, token.AccessToken, nil
+	return token.AccessToken, nil
 }
 
 // apiClientFor builds the API client an account must use: its own proxy

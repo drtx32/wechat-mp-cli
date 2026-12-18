@@ -68,16 +68,29 @@ type MediaDownloadResponse struct {
 }
 
 type Article struct {
-	Title              string   `json:"title"`
-	Author             string   `json:"author,omitempty"`
-	Digest             string   `json:"digest,omitempty"`
-	Content            string   `json:"content"`
-	ContentSourceURL   string   `json:"content_source_url,omitempty"`
-	ThumbMediaID       string   `json:"thumb_media_id"`
-	NeedOpenComment    *int     `json:"need_open_comment,omitempty"`
-	OnlyFansCanComment *int     `json:"only_fans_can_comment,omitempty"`
-	ArticleType        string   `json:"article_type,omitempty"`
-	ImageMediaIDs      []string `json:"image_info,omitempty"`
+	Title              string            `json:"title"`
+	Author             string            `json:"author,omitempty"`
+	Digest             string            `json:"digest,omitempty"`
+	Content            string            `json:"content"`
+	ContentSourceURL   string            `json:"content_source_url,omitempty"`
+	ThumbMediaID       string            `json:"thumb_media_id"`
+	CoverInfo          *ArticleCoverInfo `json:"cover_info,omitempty"`
+	NeedOpenComment    *int              `json:"need_open_comment,omitempty"`
+	OnlyFansCanComment *int              `json:"only_fans_can_comment,omitempty"`
+	ArticleType        string            `json:"article_type,omitempty"`
+	ImageMediaIDs      []string          `json:"image_info,omitempty"`
+}
+
+type ArticleCoverInfo struct {
+	CropPercentList []ArticleCoverCrop `json:"crop_percent_list"`
+}
+
+type ArticleCoverCrop struct {
+	Ratio string `json:"ratio"`
+	X1    string `json:"x1"`
+	Y1    string `json:"y1"`
+	X2    string `json:"x2"`
+	Y2    string `json:"y2"`
 }
 
 type DraftAddRequest struct {
@@ -289,7 +302,7 @@ func (c *Client) UploadImageBytes(ctx context.Context, accessToken string, data 
 	}
 	values := url.Values{}
 	values.Set("type", "image")
-	return c.uploadMediaBytes(ctx, accessToken, path, values, data, filename, contentType)
+	return c.uploadMediaBytes(ctx, accessToken, path, values, data, filename, contentType, nil)
 }
 
 func (c *Client) UploadTemporaryMedia(ctx context.Context, accessToken, mediaPath, mediaType string) (*UploadResponse, error) {
@@ -311,10 +324,43 @@ func (c *Client) UploadTemporaryMediaBytes(ctx context.Context, accessToken stri
 	}
 	values := url.Values{}
 	values.Set("type", mediaType)
-	return c.uploadMediaBytes(ctx, accessToken, "/cgi-bin/media/upload", values, data, filename, contentType)
+	return c.uploadMediaBytes(ctx, accessToken, "/cgi-bin/media/upload", values, data, filename, contentType, nil)
 }
 
-func (c *Client) uploadMediaBytes(ctx context.Context, accessToken, path string, values url.Values, data []byte, filename, contentType string) (*UploadResponse, error) {
+// PermanentVideoDescription is serialized inside the video upload's
+// description form field, not as a separate JSON request or query parameter.
+type PermanentVideoDescription struct {
+	Title        string `json:"title,omitempty"`
+	Introduction string `json:"introduction,omitempty"`
+}
+
+var ErrIncompleteUploadResponse = errors.New("WeChat upload response is missing media_id; the upload may already have completed")
+
+func (c *Client) UploadPermanentMediaBytes(ctx context.Context, accessToken string, data []byte, filename, contentType, mediaType string, description PermanentVideoDescription) (*UploadResponse, error) {
+	values := url.Values{"type": {mediaType}}
+	var fields map[string]string
+	switch mediaType {
+	case "voice", "thumb":
+	case "video":
+		b, err := json.Marshal(description)
+		if err != nil {
+			return nil, err
+		}
+		fields = map[string]string{"description": string(b)}
+	default:
+		return nil, fmt.Errorf("unsupported non-image permanent material type %q", mediaType)
+	}
+	res, err := c.uploadMediaBytes(ctx, accessToken, "/cgi-bin/material/add_material", values, data, filename, contentType, fields)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(res.MediaID) == "" {
+		return nil, ErrIncompleteUploadResponse
+	}
+	return res, nil
+}
+
+func (c *Client) uploadMediaBytes(ctx context.Context, accessToken, path string, values url.Values, data []byte, filename, contentType string, fields map[string]string) (*UploadResponse, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	header := textproto.MIMEHeader{}
@@ -326,6 +372,11 @@ func (c *Client) uploadMediaBytes(ctx context.Context, accessToken, path string,
 	}
 	if _, err := part.Write(data); err != nil {
 		return nil, err
+	}
+	for name, value := range fields {
+		if err := writer.WriteField(name, value); err != nil {
+			return nil, err
+		}
 	}
 	if err := writer.Close(); err != nil {
 		return nil, err

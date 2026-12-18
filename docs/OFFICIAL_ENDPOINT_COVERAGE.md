@@ -4,8 +4,8 @@ This document maps `wechat-mp-cli` commands to the official WeChat Official Acco
 
 ## Sources
 
-- Draft box: <https://developers.weixin.qq.com/doc/offiaccount/Draft_Box/Add_draft.html>
-- Publish: <https://developers.weixin.qq.com/doc/offiaccount/Publish/Publish.html>
+- Draft box: <https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_add.html>
+- Publish: <https://developers.weixin.qq.com/doc/subscription/api/public/api_freepublish_batchget.html>
 - Comments: <https://developers.weixin.qq.com/doc/service/guide/product/comments.html>
 - Analytics: <https://developers.weixin.qq.com/doc/offiaccount/Analytics/Graphic_Analysis_Data_Interface.html>
 - Materials: <https://developers.weixin.qq.com/doc/offiaccount/Asset_Management/New_temporary_materials.html>
@@ -26,17 +26,14 @@ This document maps `wechat-mp-cli` commands to the official WeChat Official Acco
 | Followers | `/cgi-bin/user/info`, `/cgi-bin/user/get` | `user info/list` |
 | Follower tags | `/cgi-bin/tags/create`, `/get`, `/update`, `/delete`, `/cgi-bin/user/tag/get`, `/cgi-bin/tags/members/batchtagging`, `/batchuntagging` | `tag create/get/update/delete/members/tagging/untagging` |
 
-## Intentional Boundaries
+## Issue #2 coverage and verification
 
-The CLI does not claim to cover every Official Account API. Current scope is the article production and publication workflow plus adjacent diagnostics.
+| Area | Previous behavior | Implemented scope and limits |
+| --- | --- | --- |
+| Draft cover | Existing cover media ID; no coordinates on main | Keep the Oracle 2.35:1 and 1:1 flags, mapped to the documented `cover_info.crop_percent_list` of normalized coordinates on the original cover. Both create and update keep the two-step write confirmation. See [add](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_add.html) and [update](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_update.html). |
+| Permanent upload | `image upload --type material` handles images | Extend the existing permanent material endpoint to voice, video, and thumbnails. The video description uses the documented multipart field. WeChat still verifies account permissions and such properties as audio duration. See [permanent upload](https://developers.weixin.qq.com/doc/subscription/api/material/permanent/api_addmaterial.html). |
+| MCP media delivery | Standard CLI JSON and explicit file download | Image and supported audio blocks are opt-in; default CLI JSON is unchanged. Other binary media such as video use files, not invented content types. See [MCP tool responses](https://modelcontextprotocol.io/specification/2025-06-18/server/tools). |
+| List pagination | One page for materials, drafts, and published items | Keep single-page defaults; add bounded opt-in traversal and resume offsets. See [materials](https://developers.weixin.qq.com/doc/subscription/api/material/permanent/api_batchgetmaterial.html), [drafts](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_batchget.html), and [published items](https://developers.weixin.qq.com/doc/subscription/api/public/api_freepublish_batchget.html). |
+| Additional APIs | Article and follower statistics; no command for these additional endpoints | Add read-only upstream-message and interface metrics, plus Official Account draft product-card lookup. The statistics endpoints are documented for certified enterprise Official Accounts/service accounts; product-card lookup uses the Official Account token directly, not third-party or cloud invocation. See [message statistics](https://developers.weixin.qq.com/doc/service/api/wedata/mess/api_getupstreammsg.html), [interface statistics](https://developers.weixin.qq.com/doc/service/api/wedata/api/api_getinterfacesummary.html), and [product cards](https://developers.weixin.qq.com/doc/subscription/api/draftbox/shop/api_ecsgetproductcardinfo.html). |
 
-Not yet implemented from the checked analytics page:
-
-- Message analytics: `/datacube/getupstreammsg*`.
-- Passive reply/interface analytics: `/datacube/getinterfacesummary`, `/datacube/getinterfacesummaryhour`.
-
-Not yet implemented from the checked draft page:
-
-- Product card DOM endpoint: `/channels/ec/service/product/getcardinfo`.
-
-These are useful future extensions, but they are not required for the core article draft, publish, comment, material, and article analytics path.
+Message statistics are not a private inbox or a customer-service send/reply API. General WeChat Shop/provider product-management privileges are out of scope. Mocked writes do not demonstrate live account permissions.
