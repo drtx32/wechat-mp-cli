@@ -136,6 +136,16 @@ var boundaryCases = []boundaryCase{
 	{name: "token status", args: []string{"token", "status"}},
 	{name: "token refresh", args: []string{"token", "refresh"}},
 
+	{name: "analytics message summary", args: []string{"analytics", "message", "summary", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics message hour", args: []string{"analytics", "message", "hour", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics message week", args: []string{"analytics", "message", "week", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics message month", args: []string{"analytics", "message", "month", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics message distribution", args: []string{"analytics", "message", "distribution", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics message distribution-week", args: []string{"analytics", "message", "distribution-week", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics message distribution-month", args: []string{"analytics", "message", "distribution-month", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics api summary", args: []string{"analytics", "api", "summary", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+	{name: "analytics api summary-hour", args: []string{"analytics", "api", "summary-hour", "--begin-date", "2026-06-07", "--end-date", "2026-06-07"}},
+
 	// auth
 	{name: "auth list", args: []string{"auth", "list"}},
 	{name: "auth status", args: []string{"auth", "status"}},
