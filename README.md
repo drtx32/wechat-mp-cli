@@ -220,6 +220,15 @@ For a single cover image, draft create and update accept optional `--pic-crop-23
 
 The [endpoint coverage matrix](docs/OFFICIAL_ENDPOINT_COVERAGE.md#issue-2-coverage-and-verification) describes the upstream requirements for cover coordinates, permanent voice/video/thumbnail upload, opt-in image/audio MCP responses, bounded list traversal, message/interface analytics, and draft product-card lookup. Discover the options in the installed binary with `wechat-mp-cli reference`. These analytics do not read or reply to private messages.
 
+```bash
+wechat-mp-cli asset upload ./clip.mp4 --type video --title Demo --dry-run
+wechat-mp-cli draft list --all --max-pages 5 --no-content
+wechat-mp-cli asset get --media-id IMAGE_ID --mcp-image
+wechat-mp-cli asset temp get --media-id VOICE_ID --mcp-audio
+```
+
+The MCP modes are mutually exclusive with `--output` and require JSON. Use `--output` for unsupported types or payloads over 4 MiB. With a CLI2MCP Gateway synthetic run tool, choose native MCP response mode; a normal tool must allow enough output for the encoded response. Never pass a native media response off as a standard CLI JSON envelope.
+
 ## Remote API Egress
 
 If your local IP is not in the WeChat API allowlist, run an SSH SOCKS tunnel through an allowlisted server:
