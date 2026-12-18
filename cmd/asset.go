@@ -94,6 +94,10 @@ var assetGetCmd = readCommand(&cobra.Command{
 		if err := required(assetGet.mediaID, "--media-id"); err != nil {
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 		}
+		mcpType, err := requestedMCPMedia(cmd, assetGet.output)
+		if err != nil {
+			return err
+		}
 		cfg, account, token, err := accessToken(assetGet.account)
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
@@ -106,7 +110,7 @@ var assetGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		return printOrSaveMedia(account.Alias, assetGet.mediaID, assetGet.output, assetGet.overwrite, res)
+		return printOrSaveMedia(account.Alias, assetGet.mediaID, assetGet.output, assetGet.overwrite, mcpType, res)
 	},
 }, "asset")
 
@@ -210,6 +214,10 @@ var assetTempGetCmd = readCommand(&cobra.Command{
 		if err := required(assetTempGet.mediaID, "--media-id"); err != nil {
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 		}
+		mcpType, err := requestedMCPMedia(cmd, assetTempGet.output)
+		if err != nil {
+			return err
+		}
 		cfg, account, token, err := accessToken(assetTempGet.account)
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
@@ -222,7 +230,7 @@ var assetTempGetCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		return printOrSaveMedia(account.Alias, assetTempGet.mediaID, assetTempGet.output, assetTempGet.overwrite, res)
+		return printOrSaveMedia(account.Alias, assetTempGet.mediaID, assetTempGet.output, assetTempGet.overwrite, mcpType, res)
 	},
 }, "asset")
 
@@ -241,6 +249,10 @@ var assetTempHDVoiceCmd = readCommand(&cobra.Command{
 		if err := required(assetTempHDVoice.mediaID, "--media-id"); err != nil {
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
 		}
+		mcpType, err := requestedMCPMedia(cmd, assetTempHDVoice.output)
+		if err != nil {
+			return err
+		}
 		cfg, account, token, err := accessToken(assetTempHDVoice.account)
 		if err != nil {
 			return fail(ExitBadArgs, "E_CONFIG", err.Error(), false)
@@ -253,7 +265,7 @@ var assetTempHDVoiceCmd = readCommand(&cobra.Command{
 		if err != nil {
 			return handleError(err)
 		}
-		return printOrSaveMedia(account.Alias, assetTempHDVoice.mediaID, assetTempHDVoice.output, assetTempHDVoice.overwrite, res)
+		return printOrSaveMedia(account.Alias, assetTempHDVoice.mediaID, assetTempHDVoice.output, assetTempHDVoice.overwrite, mcpType, res)
 	},
 }, "asset")
 
@@ -265,6 +277,7 @@ func init() {
 	assetGetCmd.Flags().StringVar(&assetGet.account, "account", "", "Account alias; defaults to configured default")
 	assetGetCmd.Flags().StringVar(&assetGet.mediaID, "media-id", "", "Permanent material media_id")
 	assetGetCmd.Flags().StringVar(&assetGet.output, "output", "", "Output file for binary material responses")
+	addMCPMediaFlags(assetGetCmd, true)
 	assetGetCmd.Flags().BoolVar(&assetGet.overwrite, "overwrite", false, "Overwrite --output if it already exists")
 	assetDeleteCmd.Flags().StringVar(&assetDelete.account, "account", "", "Account alias; defaults to configured default")
 	assetDeleteCmd.Flags().StringVar(&assetDelete.mediaID, "media-id", "", "Permanent material media_id")
@@ -274,10 +287,12 @@ func init() {
 	assetTempGetCmd.Flags().StringVar(&assetTempGet.account, "account", "", "Account alias; defaults to configured default")
 	assetTempGetCmd.Flags().StringVar(&assetTempGet.mediaID, "media-id", "", "Temporary media media_id")
 	assetTempGetCmd.Flags().StringVar(&assetTempGet.output, "output", "", "Output file for binary media responses")
+	addMCPMediaFlags(assetTempGetCmd, true)
 	assetTempGetCmd.Flags().BoolVar(&assetTempGet.overwrite, "overwrite", false, "Overwrite --output if it already exists")
 	assetTempHDVoiceCmd.Flags().StringVar(&assetTempHDVoice.account, "account", "", "Account alias; defaults to configured default")
 	assetTempHDVoiceCmd.Flags().StringVar(&assetTempHDVoice.mediaID, "media-id", "", "JSSDK uploadVoice serverID/media_id")
 	assetTempHDVoiceCmd.Flags().StringVar(&assetTempHDVoice.output, "output", "", "Output file for binary media responses")
+	addMCPMediaFlags(assetTempHDVoiceCmd, false)
 	assetTempHDVoiceCmd.Flags().BoolVar(&assetTempHDVoice.overwrite, "overwrite", false, "Overwrite --output if it already exists")
 
 	assetTempCmd.AddCommand(assetTempUploadCmd, assetTempGetCmd, assetTempHDVoiceCmd)
@@ -303,7 +318,10 @@ func validTemporaryMediaType(value string) bool {
 	}
 }
 
-func printOrSaveMedia(accountAlias, mediaID, outputPath string, overwrite bool, res *mpapi.MediaDownloadResponse) error {
+func printOrSaveMedia(accountAlias, mediaID, outputPath string, overwrite bool, mcpType string, res *mpapi.MediaDownloadResponse) error {
+	if mcpType != "" {
+		return emitMCPMedia(accountAlias, mediaID, mcpType, res)
+	}
 	if res.JSON != nil {
 		res.JSON["account"] = accountAlias
 		res.JSON["media_id"] = mediaID
