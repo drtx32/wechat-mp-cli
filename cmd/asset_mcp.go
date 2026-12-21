@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/jpeg"
+	"image/png"
 	"mime"
 	"net/http"
 	"os"
@@ -42,12 +44,29 @@ func requestedMCPMedia(cmd *cobra.Command, outputPath string) (string, error) {
 	}
 }
 
-// inlineMCPMediaType requires an explicit supported response MIME and a matching
-// payload signature. Never promote generic blobs, video, SVG, or undocumented
-// formats to an image or audio content block.
+// inlineMCPMediaType requires a supported response MIME and matching payload.
+// WeChat may omit the header for PNG/JPEG material; in this narrow case check
+// the image signature and configuration from the response bytes. Explicit
+// generic/unsupported MIME values, conflicting types, and audio remain strict.
 func inlineMCPMediaType(kind, header string, data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	if kind == "image" && header == "" {
+		switch http.DetectContentType(data) {
+		case "image/png":
+			if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+				return "image/png"
+			}
+		case "image/jpeg":
+			if cfg, err := jpeg.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+				return "image/jpeg"
+			}
+		}
+		return ""
+	}
 	typ, _, err := mime.ParseMediaType(header)
-	if err != nil || len(data) == 0 {
+	if err != nil {
 		return ""
 	}
 	switch kind {

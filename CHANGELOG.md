@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restore native MCP PNG/JPEG downloads when WeChat omits the response Content-Type. Image checks, the inline size limit, and explicit file output remain in effect.
 - Serialize config, token-cache and pending-login lock recovery across CLI
   processes so inspecting an abandoned marker cannot interrupt a newer writer.
 

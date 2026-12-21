@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +17,10 @@ import (
 func TestAssetMCPMedia(t *testing.T) {
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
 	if err != nil {
+		t.Fatal(err)
+	}
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
 		t.Fatal(err)
 	}
 	wav := []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x00\x00\x00\x00")
@@ -31,6 +37,12 @@ func TestAssetMCPMedia(t *testing.T) {
 		{"ID3 tag without audio", "audio/mpeg", "--mcp-audio", "", "", []string{"asset", "get"}, mp3[:10]},
 		{"temporary audio", "audio/amr", "--mcp-audio", "audio", "audio/amr", []string{"asset", "temp", "get"}, []byte("#!AMR\n\x7c")},
 		{"HD voice", "audio/wav", "--mcp-audio", "audio", "audio/wav", []string{"asset", "temp", "get-hd-voice"}, wav},
+		{"PNG without content type", "", "--mcp-image", "image", "image/png", []string{"asset", "get"}, png},
+		{"JPEG without content type", "", "--mcp-image", "image", "image/jpeg", []string{"asset", "get"}, jpg.Bytes()},
+		{"non-image without content type", "", "--mcp-image", "", "", []string{"asset", "get"}, wav},
+		{"short PNG without content type", "", "--mcp-image", "", "", []string{"asset", "get"}, png[:8]},
+		{"audio without content type", "", "--mcp-audio", "", "", []string{"asset", "get"}, wav},
+		{"over inline cap without content type", "", "--mcp-image", "", "", []string{"asset", "get"}, append(append([]byte{}, png...), make([]byte, 4<<20)...)},
 		{"octet stream", "application/octet-stream", "--mcp-image", "", "", []string{"asset", "get"}, png},
 		{"mislabeled image", "image/png", "--mcp-image", "", "", []string{"asset", "get"}, wav},
 		{"mislabeled audio", "audio/wav", "--mcp-audio", "", "", []string{"asset", "get"}, png},
@@ -46,7 +58,12 @@ func TestAssetMCPMedia(t *testing.T) {
 					_, _ = w.Write([]byte(pathOverrides[r.URL.Path]))
 					return
 				}
-				w.Header().Set("Content-Type", tc.mime)
+				if tc.mime == "" {
+					// Suppress net/http's automatic content-type sniffing so the test exercises no header.
+					w.Header()["Content-Type"] = nil
+				} else {
+					w.Header().Set("Content-Type", tc.mime)
+				}
 				w.Header().Set("Content-Disposition", `attachment; filename="fixture.bin"`)
 				_, _ = w.Write(tc.body)
 			}))
