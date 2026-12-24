@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fatecannotbealtered/wechat-mp-cli/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/fatecannotbealtered/wechat-mp-cli/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI"></a>
+  <a href="https://github.com/drtx32/wechat-mp-cli/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/drtx32/wechat-mp-cli/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI"></a>
   <a href="https://goreportcard.com/report/github.com/fatecannotbealtered/wechat-mp-cli"><img alt="Go Report" src="https://img.shields.io/badge/Go%20Report-checked-00ADD8?style=for-the-badge&logo=go&logoColor=white"></a>
-  <a href="https://www.npmjs.com/package/@fateforge/wechat-mp-cli"><img alt="npm" src="https://img.shields.io/npm/v/@fateforge/wechat-mp-cli?style=for-the-badge&logo=npm&logoColor=white&label=npm&color=CB3837"></a>
+  <a href="https://www.npmjs.com/package/@fateforge/wechat-mp-cli"><img alt="Upstream npm" src="https://img.shields.io/npm/v/@fateforge/wechat-mp-cli?style=for-the-badge&logo=npm&logoColor=white&label=upstream%20npm&color=CB3837"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-7C3AED?style=for-the-badge"></a>
 </p>
 
@@ -37,24 +37,47 @@
 
 ## 安装
 
-```bash
-# 安装 CLI（全局 npm）。
-npm install -g @fateforge/wechat-mp-cli
-# 安装 Agent Skill —— 复制到你 agent 支持的 skills 目录。
-npx skills add fatecannotbealtered/wechat-mp-cli -y -g
+本仓库是 [原项目](https://github.com/fatecannotbealtered/wechat-mp-cli) 的 fork，包含独立维护的功能与修复。**要安装本仓库的版本，请使用下面的命令**。原作者发布的 npm 包不包含 fork 的提交。
+
+### macOS / Linux（一次安装）
+
+需要 Git 和 Go 1.26.6+。一次执行即可自动获取本仓库 main、编译到 Go 的 bin 目录并清理临时源码，无需手动克隆工作区。
+
+```sh
+sh -c 'set -eu; d=$(mktemp -d); trap "rm -rf -- \"$d\"" EXIT; git clone --depth 1 https://github.com/drtx32/wechat-mp-cli.git "$d"; cd "$d"; go install -ldflags "-X github.com/fatecannotbealtered/wechat-mp-cli/cmd.version=$(git rev-parse --short HEAD)" ./cmd/wechat-mp-cli'
+wechat-mp-cli --version
 ```
 
-升级：`wechat-mp-cli update` 是单条命令 —— 一次调用即可解析最新版本
-（或 `--target-version`）、在进程内校验 Sigstore 签名与校验和、替换二进制并
-同步 Skill，**不需要 confirm token**。`--check` 是只读探测，`--dry-run` 是只读
-预览（都不再发放 token）；`update` 是幂等的，agent 可放心反复调用。
+Go 默认安装到 `$(go env GOPATH)/bin`，也可通过 `GOBIN` 指定。如果命令找不到，请将该目录加入 PATH。升级 fork 时重复安装命令；不会删除账号配置。
 
-本地开发：
+### Windows（PowerShell）
 
-```bash
-make build
-./bin/wechat-mp-cli context --compact
+同样需要 Git 和 Go。Windows 使用下面的源码安装方式：
+
+```powershell
+$d = Join-Path ([IO.Path]::GetTempPath()) ("wechat-mp-cli-" + [guid]::NewGuid())
+git clone --depth 1 https://github.com/drtx32/wechat-mp-cli.git $d
+if ($LASTEXITCODE -ne 0) { throw "Git clone failed" }
+Push-Location $d
+try {
+    $rev = git rev-parse --short HEAD
+    go install -ldflags "-X github.com/fatecannotbealtered/wechat-mp-cli/cmd.version=$rev" ./cmd/wechat-mp-cli
+    if ($LASTEXITCODE -ne 0) { throw "Go install failed" }
+} finally { Pop-Location; Remove-Item -Recurse -Force $d }
+wechat-mp-cli --version
 ```
+
+### Agent Skill（可选）
+
+```sh
+npx skills add drtx32/wechat-mp-cli -y -g
+```
+
+### 原作者的发行版
+
+`npm install -g @fateforge/wechat-mp-cli` 安装的是**原作者的发行版**，不是此 fork。内置 `wechat-mp-cli update` 仍指向原作者的 release / npm 渠道，使用 fork 时不要运行它来替换本机二进制。当前 fork 尚未发布独立 npm 包或 release 二进制。
+
+开发者请看下方[开发](#开发)章节。
 
 ## 配置
 
@@ -238,6 +261,8 @@ wechat-mp-cli setup proxy set --url socks5://127.0.0.1:1080 --dry-run --compact
 ## 开发
 
 ```bash
+git clone https://github.com/drtx32/wechat-mp-cli.git
+cd wechat-mp-cli
 make fmt
 make test
 make build
