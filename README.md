@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fatecannotbealtered/wechat-mp-cli/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/fatecannotbealtered/wechat-mp-cli/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI"></a>
+  <a href="https://github.com/drtx32/wechat-mp-cli/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/drtx32/wechat-mp-cli/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI"></a>
   <a href="https://goreportcard.com/report/github.com/fatecannotbealtered/wechat-mp-cli"><img alt="Go Report" src="https://img.shields.io/badge/Go%20Report-checked-00ADD8?style=for-the-badge&logo=go&logoColor=white"></a>
-  <a href="https://www.npmjs.com/package/@fateforge/wechat-mp-cli"><img alt="npm" src="https://img.shields.io/npm/v/@fateforge/wechat-mp-cli?style=for-the-badge&logo=npm&logoColor=white&label=npm&color=CB3837"></a>
+  <a href="https://www.npmjs.com/package/@fateforge/wechat-mp-cli"><img alt="Upstream npm" src="https://img.shields.io/npm/v/@fateforge/wechat-mp-cli?style=for-the-badge&logo=npm&logoColor=white&label=upstream%20npm&color=CB3837"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-7C3AED?style=for-the-badge"></a>
 </p>
 
@@ -37,25 +37,47 @@ Worst-case risk tier: **T2**. This tool can create drafts and submit public publ
 
 ## Install
 
-```bash
-# Install the CLI (global npm).
-npm install -g @fateforge/wechat-mp-cli
-# Install the Agent Skill — copies into your agent-supported skills directory.
-npx skills add fatecannotbealtered/wechat-mp-cli -y -g
+This is a fork of [the upstream project](https://github.com/fatecannotbealtered/wechat-mp-cli), with independently maintained changes. **Use these instructions to install this fork.** The upstream npm package does not contain the fork's commits.
+
+### macOS / Linux (one-step install)
+
+Requires Git and Go 1.26.6+. The command fetches the fork's main branch into a temporary directory, installs the binary, and removes the temporary checkout.
+
+```sh
+sh -c 'set -eu; d=$(mktemp -d); trap "rm -rf -- \"$d\"" EXIT; git clone --depth 1 https://github.com/drtx32/wechat-mp-cli.git "$d"; cd "$d"; go install -ldflags "-X github.com/fatecannotbealtered/wechat-mp-cli/cmd.version=$(git rev-parse --short HEAD)" ./cmd/wechat-mp-cli'
+wechat-mp-cli --version
 ```
 
-Updating: `wechat-mp-cli update` is a single command — it resolves the latest
-release (or `--target-version`), verifies the Sigstore signature and checksum
-in-process, replaces the binary, and syncs the Skill, all in one call. It takes
-**no confirm token**. `--check` is a read-only probe and `--dry-run` a read-only
-preview (no token); `update` is idempotent, so an agent may call it freely.
+Go installs to `$(go env GOPATH)/bin` by default, or to `GOBIN` when set. Add that directory to PATH if necessary. To update the fork, repeat the install command; account configuration is preserved.
 
-Local development:
+### Windows (PowerShell)
 
-```bash
-make build
-./bin/wechat-mp-cli context --compact
+Requires Git and Go.
+
+```powershell
+$d = Join-Path ([IO.Path]::GetTempPath()) ("wechat-mp-cli-" + [guid]::NewGuid())
+git clone --depth 1 https://github.com/drtx32/wechat-mp-cli.git $d
+if ($LASTEXITCODE -ne 0) { throw "Git clone failed" }
+Push-Location $d
+try {
+    $rev = git rev-parse --short HEAD
+    go install -ldflags "-X github.com/fatecannotbealtered/wechat-mp-cli/cmd.version=$rev" ./cmd/wechat-mp-cli
+    if ($LASTEXITCODE -ne 0) { throw "Go install failed" }
+} finally { Pop-Location; Remove-Item -Recurse -Force $d }
+wechat-mp-cli --version
 ```
+
+### Agent Skill (optional)
+
+```sh
+npx skills add drtx32/wechat-mp-cli -y -g
+```
+
+### Upstream distribution
+
+`npm install -g @fateforge/wechat-mp-cli` installs the **upstream** distribution, not this fork. The built-in `wechat-mp-cli update` also points to upstream release and npm channels; do not use it to replace a fork binary. This fork does not yet have its own published npm package or release binaries.
+
+For a persistent source checkout, see [Development](#development).
 
 ## Configuration
 
@@ -266,6 +288,8 @@ Planned next: richer WeChat typography themes and browser fallback.
 ## Development
 
 ```bash
+git clone https://github.com/drtx32/wechat-mp-cli.git
+cd wechat-mp-cli
 make fmt
 make test
 make build
