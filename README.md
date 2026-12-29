@@ -310,3 +310,16 @@ The quality bar follows `ai-native-cli-spec`: public behavior documented in READ
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 - Notice: [NOTICE.md](NOTICE.md)
 - License: [MIT](LICENSE)
+
+### Create an ordered multi-article draft
+
+`draft create --articles-json` accepts one inline JSON array of 2–8 articles (combined UTF-8 JSON limit 65,536 bytes). The first array item is the lead article. Each item provides `title`, `content` (complete inline HTML), `cover_media_id` (existing permanent cover), optional `author`, `digest`, `source_url` (HTTPS), `pic_crop_235_1` and `pic_crop_1_1`. Local file paths and local image uploads are not supported with this grouped input. Do not mix the manifest with single-article flags. The existing single article command is unchanged.
+
+```sh
+manifest='[{"title":"Supply and demand","content":"<p>Supply...</p>","cover_media_id":"COVER1","pic_crop_235_1":"0_0_1_1"},{"title":"Market update","content":"<p>Market...</p>","cover_media_id":"COVER2","pic_crop_1_1":"0_0_1_1"}]'
+wechat-mp-cli draft create --articles-json "$manifest" --dangerous --dry-run
+# After review, execute the SAME argument with the returned confirmation token.
+wechat-mp-cli draft create --articles-json "$manifest" --dangerous --confirm '<preview-token>'
+```
+
+The command makes one draft/add request and reads back the returned draft ID to check exact article count, order, titles and cover IDs. `E_CREATE_UNVERIFIED` means an add was acknowledged but was not independently verified. Do not retry or create another draft automatically; reconcile the original ID and published status first. No publish operation is performed.

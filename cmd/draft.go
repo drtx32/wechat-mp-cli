@@ -43,6 +43,8 @@ type draftInputOptions struct {
 	uploadImages       bool
 }
 
+var draftCreateArticlesJSON string
+
 var draftCreate = draftInputOptions{needOpenComment: -1, onlyFansCanComment: -1, uploadImages: true}
 
 var draftCreateCmd = writeCommand(&cobra.Command{
@@ -51,6 +53,9 @@ var draftCreateCmd = writeCommand(&cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts := draftCreate
+		if cmd.Flags().Changed("articles-json") {
+			return createDraftGroup(cmd)
+		}
 		resolved, err := resolveDraft(opts)
 		if err != nil {
 			return fail(ExitBadArgs, "E_VALIDATION", err.Error(), false)
@@ -452,6 +457,7 @@ var draftSwitchEnableCmd = writeCommand(&cobra.Command{
 
 func init() {
 	bindDraftInputFlags(draftCreateCmd, &draftCreate)
+	draftCreateCmd.Flags().StringVar(&draftCreateArticlesJSON, "articles-json", "", "Ordered JSON array (2–8) of inline HTML articles with existing cover media IDs")
 	bindDraftInputFlags(draftUpdateCmd, &draftUpdate.draftInputOptions)
 	draftUpdateCmd.Flags().StringVar(&draftUpdate.mediaID, "media-id", "", "Draft media_id")
 	draftUpdateCmd.Flags().IntVar(&draftUpdate.index, "index", 0, "Article index inside the draft")
